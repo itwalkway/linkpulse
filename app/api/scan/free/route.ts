@@ -101,8 +101,17 @@ export async function POST(request: NextRequest) {
     .maybeSingle();
 
   if (rateReadErr) {
+    console.error("[scan/free] rate limit read failed:", {
+      code: rateReadErr.code,
+      message: rateReadErr.message,
+      details: rateReadErr.details,
+      hint: rateReadErr.hint,
+    });
     return NextResponse.json(
-      { error: "Failed to verify rate limit." },
+      {
+        error: "Failed to verify rate limit.",
+        code: rateReadErr.code ?? "RATE_LIMIT_READ_ERROR",
+      },
       { status: 500 }
     );
   }
@@ -118,14 +127,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  await supabase.from("scan_rate_limits").upsert(
-    {
-      ip_hash: ipHash,
-      window_date: today,
-      count: currentCount + 1,
-    },
-    { onConflict: "ip_hash,window_date" }
-  );
+  const { error: rateUpsertErr } = await supabase
+    .from("scan_rate_limits")
+    .upsert(
+      {
+        ip_hash: ipHash,
+        window_date: today,
+        count: currentCount + 1,
+      },
+      { onConflict: "ip_hash,window_date" }
+    );
+
+  if (rateUpsertErr) {
+    console.error("[scan/free] rate limit upsert failed:", {
+      code: rateUpsertErr.code,
+      message: rateUpsertErr.message,
+      details: rateUpsertErr.details,
+      hint: rateUpsertErr.hint,
+    });
+  }
 
   // 2. Sync YouTube channel + last ~50 videos (no search.list)
   let syncResult;
