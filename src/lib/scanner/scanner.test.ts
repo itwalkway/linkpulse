@@ -1,0 +1,196 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { extractLinksFromDescription } from "./extractor";
+import {
+  checkSingleLink,
+  detectParamStripping,
+  detectRedirectChange,
+  detectSoft404,
+} from "./checker";
+import { SsrfBlockedError, validateUrlForFetch } from "./ssrf";
+
+describe("extractor", () => {
+  it("detects malformed protocol htps:// and joined URLs", () => {
+    const desc = [
+      "Check out htps://mytool.io/deal",
+      "Also https://first.comhttps://second.com",
+    ].join("\n");
+
+    const links = extractLinksFromDescription(desc);
+    assert.equal(links.length, 3);
+
+    assert.equal(links[0]!.hasFormatTypo, true);
+    assert.equal(links[0]!.normalizedUrl, "https://mytool.io/deal");
+    assert.equal(links[0]!.lineNumber, 1);
+
+    assert.equal(links[1]!.hasFormatTypo, true);
+    assert.equal(links[1]!.normalizedUrl, "https://first.com");
+    assert.equal(links[2]!.hasFormatTypo, true);
+    assert.equal(links[2]!.normalizedUrl, "https://second.com");
+  });
+
+  it("strips trailing punctuation and flags unbalanced ).", () => {
+    const desc = [
+      "Try https://tool.com, it is fast.",
+      "Broken paren https://oops.com).",
+    ].join("\n");
+
+    const links = extractLinksFromDescription(desc);
+    assert.equal(links.length, 2);
+    assert.equal(links[0]!.normalizedUrl, "https://tool.com");
+    assert.equal(links[1]!.normalizedUrl, "https://oops.com");
+    assert.equal(links[1]!.hasFormatTypo, true);
+  });
+
+  it("categorizes social links as unmonitored and affiliate/special links as monitored", () => {
+    const desc = [
+      "Twitter: https://x.com/creator",
+      "Discord: https://discord.gg/abc123",
+      "Notion: https://notion.site/roadmap",
+      "Short: https://goo.gl/xyz",
+      "Sponsor: https://vercel.com?via=creator&ref=yt",
+    ].join("\n");
+
+    const links = extractLinksFromDescription(desc);
+    assert.equal(links.length, 5);
+
+    assert.equal(links[0]!.linkCategory, "social");
+    assert.equal(links[0]!.isMonitored, false);
+
+    assert.equal(links[1]!.linkCategory, "discord");
+    assert.equal(links[1]!.isMonitored, true);
+
+    assert.equal(links[2]!.linkCategory, "drive_notion");
+    assert.equal(links[2]!.isMonitored, true);
+
+    assert.equal(links[3]!.linkCategory, "googl");
+    assert.equal(links[3]!.isMonitored, true);
+
+    assert.equal(links[4]!.linkCategory, "affiliate_tool");
+    assert.equal(links[4]!.isMonitored, true);
+    assert.deepEqual(links[4]!.originalParams, ["ref", "via"]);
+  });
+});
+
+describe("affiliate param stripping & checker heuristics", () => {
+  it("detects dropped affiliate parameters", () => {
+    const res = detectParamStripping(
+      "https://saas.com/pricing?via=tech&utm_source=youtube",
+      "https://saas.com/pricing"
+    );
+    assert.deepEqual(res.droppedParams, ["via", "utm_source"]);
+  });
+
+  it("preserves affiliate parameters when still present", () => {
+    const res = detectParamStripping(
+      "https://saas.com/?fp_ref=abc",
+      "https://app.saas.com/signup?fp_ref=abc"
+    );
+    assert.deepEqual(res.droppedParams, []);
+  });
+
+  it("detects domain change and deep path collapse", () => {
+    const domainChanged = detectRedirectChange(
+      "https://old.io/deal",
+      "https://new.io/deal"
+    );
+    assert.equal(domainChanged.changed, true);
+
+    const pathCollapsed = detectRedirectChange(
+      "https://vendor.com/products/widget",
+      "https://vendor.com/"
+    );
+    assert.equal(pathCollapsed.changed, true);
+  });
+
+  it("detects Soft-404 HTML cues", () => {
+    assert.ok(detectSoft404("<html><title>Page Not Found</title></html>"));
+    assert.ok(detectSoft404("<div>Sorry, this offer expired last week.</div>"));
+    assert.equal(detectSoft404("<html><body>Welcome to SaaS</body></html>"), null);
+  });
+
+  it("implements 2-stage retry (suspect_fail -> confirmed_broken) on 404", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response("Not Found", { status: 404 });
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const first = await checkSingleLink(
+      { url: "https://example.com/missing", linkCategory: "resource" },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(first.status, "suspect_fail");
+    assert.equal(first.failStreak, 1);
+    assert.ok(first.nextRecheckAt);
+
+    const second = await checkSingleLink(
+      {
+        url: "https://example.com/missing",
+        linkCategory: "resource",
+        previousFailStreak: first.failStreak,
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(second.status, "confirmed_broken");
+    assert.equal(second.failStreak, 2);
+    assert.equal(second.nextRecheckAt, null);
+  });
+});
+
+describe("ssrf", () => {
+  const blockedUrls = [
+    "http://127.0.0.1/admin",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.1/",
+    "http://172.16.0.5/",
+    "http://192.168.1.1/",
+    "http://0.0.0.0/",
+    "http://localhost:3000/",
+    "http://[::1]/",
+    "http://[fc00::1]/",
+    "http://[fe80::1]/",
+    "file:///etc/passwd",
+  ];
+
+  for (const url of blockedUrls) {
+    it(`blocks ${url}`, async () => {
+      await assert.rejects(
+        () => validateUrlForFetch(url),
+        (err: unknown) => err instanceof SsrfBlockedError
+      );
+    });
+  }
+
+  it("blocks hostnames whose DNS resolves to private IPs", async () => {
+    await assert.rejects(
+      () =>
+        validateUrlForFetch("https://evil.example.com", async () => [
+          { address: "127.0.0.1", family: 4 },
+        ]),
+      (err: unknown) => err instanceof SsrfBlockedError
+    );
+  });
+
+  it("allows public IP addresses", async () => {
+    const res = await validateUrlForFetch("https://example.com", async () => [
+      { address: "93.184.216.34", family: 4 },
+    ]);
+    assert.equal(res.url.hostname, "example.com");
+    assert.deepEqual(res.resolvedAddresses, ["93.184.216.34"]);
+  });
+
+  it("blocks redirects to private/metadata IPs", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "http://169.254.169.254/latest/meta-data/" },
+      });
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      { url: "https://example.com/redirect", linkCategory: "resource" },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "needs_manual_check");
+    assert.match(res.statusReason ?? "", /Blocked private\/reserved IP/i);
+  });
+});

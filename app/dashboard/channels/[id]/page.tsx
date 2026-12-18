@@ -1,0 +1,249 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+import {
+  PriorityFixQueue,
+  type FixQueueItem,
+} from "@/src/components/dashboard/fix-queue";
+import { SyncChannelButton } from "@/src/components/dashboard/sync-button";
+import { createSupabaseServerClient } from "@/src/lib/supabase/server";
+
+interface OccurrenceQueryRow {
+  line_number: number;
+  line_snippet: string;
+  videos: {
+    id: string;
+    youtube_video_id: string;
+    title: string | null;
+    view_count: number;
+    view_velocity_30d: number;
+  } | null;
+}
+
+interface LinkQueryRow {
+  id: string;
+  normalized_url: string;
+  vendor_domain: string;
+  link_category: string;
+  status: string;
+  final_url: string | null;
+  status_reason: string | null;
+  is_monitored: boolean;
+  is_ignored: boolean;
+  fixed_at: string | null;
+  video_links: OccurrenceQueryRow[];
+}
+
+const ACTIVE_ISSUE_STATUSES = new Set([
+  "confirmed_broken",
+  "suspect_fail",
+  "param_dropped",
+  "redirect_changed",
+  "soft_404",
+  "special_rot",
+  "format_typo",
+  "needs_manual_check",
+]);
+
+async function ChannelDashboardContent({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const supabase = await createSupabaseServerClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/auth/login");
+
+  const { data: channel } = await supabase
+    .from("channels")
+    .select("id, title, handle, youtube_channel_id, last_synced_at")
+    .eq("id", id)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+
+  if (!channel) {
+    notFound();
+  }
+
+  const { data: rawLinks } = await supabase
+    .from("tracked_links")
+    .select(
+      `
+      id,
+      normalized_url,
+      vendor_domain,
+      link_category,
+      status,
+      final_url,
+      status_reason,
+      is_monitored,
+      is_ignored,
+      fixed_at,
+      video_links (
+        line_number,
+        line_snippet,
+        videos (
+          id,
+          youtube_video_id,
+          title,
+          view_count,
+          view_velocity_30d
+        )
+      )
+    `
+    )
+    .eq("channel_id", id);
+
+  const links = (rawLinks ?? []) as unknown as LinkQueryRow[];
+
+  const monitoredCount = links.filter((l) => l.is_monitored).length;
+  const fixedCount = links.filter((l) => l.fixed_at !== null).length;
+
+  const activeIssues = links.filter(
+    (l) =>
+      l.is_monitored &&
+      !l.is_ignored &&
+      l.fixed_at === null &&
+      ACTIVE_ISSUE_STATUSES.has(l.status)
+  );
+
+  const confirmedBrokenCount = activeIssues.filter(
+    (l) => l.status === "confirmed_broken" || l.status === "soft_404"
+  ).length;
+  const redirectParamCount = activeIssues.filter(
+    (l) => l.status === "param_dropped" || l.status === "redirect_changed"
+  ).length;
+  const specialRotCount = activeIssues.filter(
+    (l) => l.status === "special_rot"
+  ).length;
+  const typoCount = activeIssues.filter(
+    (l) => l.status === "format_typo"
+  ).length;
+  const manualCheckCount = activeIssues.filter(
+    (l) => l.status === "needs_manual_check"
+  ).length;
+
+  const queueItems: FixQueueItem[] = activeIssues.map((l) => {
+    const occurrences = l.video_links
+      .filter((vl) => vl.videos !== null)
+      .map((vl) => ({
+        videoId: vl.videos!.id,
+        youtubeVideoId: vl.videos!.youtube_video_id,
+        videoTitle: vl.videos!.title || vl.videos!.youtube_video_id,
+        viewCount: Number(vl.videos!.view_count ?? 0),
+        viewVelocity30d: Number(vl.videos!.view_velocity_30d ?? 0),
+        lineNumber: vl.line_number,
+        lineSnippet: vl.line_snippet,
+      }));
+
+    const combinedViews = occurrences.reduce((s, o) => s + o.viewCount, 0);
+    const combinedVelocity30d = occurrences.reduce(
+      (s, o) => s + o.viewVelocity30d,
+      0
+    );
+
+    return {
+      id: l.id,
+      normalizedUrl: l.normalized_url,
+      vendorDomain: l.vendor_domain,
+      linkCategory: l.link_category,
+      status: l.status,
+      finalUrl: l.final_url,
+      statusReason: l.status_reason,
+      occurrences,
+      combinedViews,
+      combinedVelocity30d,
+    };
+  });
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            All channels
+          </Link>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight">
+            {(channel.title as string) || (channel.youtube_channel_id as string)}
+          </h1>
+          {channel.handle ? (
+            <p className="text-sm text-zinc-500">{channel.handle as string}</p>
+          ) : null}
+        </div>
+
+        <SyncChannelButton channelId={id} />
+      </div>
+
+      {/* Overview Header */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Monitored Links</div>
+          <div className="mt-1 text-xl font-bold">{monitoredCount}</div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Confirmed Broken</div>
+          <div className="mt-1 text-xl font-bold text-red-600">
+            {confirmedBrokenCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Redirect / Param</div>
+          <div className="mt-1 text-xl font-bold text-amber-600">
+            {redirectParamCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Special Rot</div>
+          <div className="mt-1 text-xl font-bold text-orange-600">
+            {specialRotCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Formatting Typos</div>
+          <div className="mt-1 text-xl font-bold text-purple-600">
+            {typoCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Manual Check</div>
+          <div className="mt-1 text-xl font-bold text-zinc-600 dark:text-zinc-300">
+            {manualCheckCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Fixed / Saved</div>
+          <div className="mt-1 text-xl font-bold text-emerald-600">
+            {fixedCount}
+          </div>
+        </div>
+      </div>
+
+      <PriorityFixQueue channelId={id} items={queueItems} />
+    </div>
+  );
+}
+
+export default function ChannelDashboardPage(props: {
+  params: Promise<{ id: string }>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-12 text-center text-sm text-zinc-500">
+          Loading channel queue...
+        </div>
+      }
+    >
+      <ChannelDashboardContent {...props} />
+    </Suspense>
+  );
+}

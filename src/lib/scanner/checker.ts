@@ -1,0 +1,745 @@
+import type { LinkCategory } from "./extractor";
+import { SsrfBlockedError, validateUrlForFetch, type DnsLookupFn } from "./ssrf";
+
+export type LinkHealthStatus =
+  | "pending"
+  | "healthy"
+  | "suspect_fail"
+  | "confirmed_broken"
+  | "needs_manual_check"
+  | "redirect_changed"
+  | "param_dropped"
+  | "soft_404"
+  | "special_rot"
+  | "format_typo";
+
+export interface RedirectHop {
+  url: string;
+  status: number;
+}
+
+export interface LinkCheckInput {
+  url: string;
+  linkCategory: LinkCategory;
+  previousFailStreak?: number;
+  hasFormatTypo?: boolean;
+  typoReason?: string | null;
+}
+
+export interface LinkCheckResult {
+  status: LinkHealthStatus;
+  httpStatus: number | null;
+  finalUrl: string | null;
+  redirectChain: RedirectHop[];
+  originalParams: string[];
+  droppedParams: string[];
+  failStreak: number;
+  statusReason: string | null;
+  nextRecheckAt: string | null;
+}
+
+export interface CheckBatchOptions {
+  concurrency?: number;
+  perDomainDelayMs?: number;
+  maxHops?: number;
+  timeoutMs?: number;
+  dnsLookup?: DnsLookupFn;
+  fetchImpl?: typeof fetch;
+}
+
+const TRACKED_AFFILIATE_PARAMS = [
+  "ref",
+  "via",
+  "aff",
+  "fp_ref",
+  "tag",
+  "utm_source",
+] as const;
+
+const BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const MAX_HTML_BYTES = 30 * 1024; // ~30KB
+const RETRY_DELAY_MS = 8 * 60 * 60 * 1000; // +8 hours
+
+const SOFT_404_PATTERNS: RegExp[] = [
+  /\bpage not found\b/i,
+  /\bno longer available\b/i,
+  /\bdomain(?: is)? for sale\b/i,
+  /\baccount suspended\b/i,
+  /\boffer expired\b/i,
+  /\bthis page doesn['’]t exist\b/i,
+  /\b404\s*[-–—|:]\s*(?:not found|page not found)\b/i,
+];
+
+const CLOUDFLARE_MARKERS: RegExp[] = [
+  /attention required!\s*\|\s*cloudflare/i,
+  /just a moment\.\.\./i,
+  /checking your browser before accessing/i,
+  /cf-chl-bypass/i,
+  /enable javascript and cookies to continue/i,
+];
+
+function normalizeDomain(hostname: string): string {
+  return hostname.toLowerCase().replace(/^www\./, "");
+}
+
+/**
+ * Detect whether tracked affiliate query parameters present on `initialUrl`
+ * were stripped by the time the chain reached `finalUrl`.
+ */
+export function detectParamStripping(
+  initialUrl: string,
+  finalUrl: string
+): { originalParams: string[]; droppedParams: string[] } {
+  let start: URL;
+  let end: URL;
+  try {
+    start = new URL(initialUrl);
+    end = new URL(finalUrl);
+  } catch {
+    return { originalParams: [], droppedParams: [] };
+  }
+
+  const startKeys = new Set(
+    Array.from(start.searchParams.keys()).map((k) => k.toLowerCase())
+  );
+  const endKeys = new Set(
+    Array.from(end.searchParams.keys()).map((k) => k.toLowerCase())
+  );
+
+  const originalTracked = TRACKED_AFFILIATE_PARAMS.filter((p) =>
+    startKeys.has(p)
+  );
+  const droppedParams = originalTracked.filter((p) => !endKeys.has(p));
+
+  return {
+    originalParams: Array.from(startKeys),
+    droppedParams,
+  };
+}
+
+export function detectRedirectChange(
+  initialUrl: string,
+  finalUrl: string
+): { changed: boolean; reason: string | null } {
+  let start: URL;
+  let end: URL;
+  try {
+    start = new URL(initialUrl);
+    end = new URL(finalUrl);
+  } catch {
+    return { changed: false, reason: null };
+  }
+
+  const startDomain = normalizeDomain(start.hostname);
+  const endDomain = normalizeDomain(end.hostname);
+  if (startDomain !== endDomain) {
+    return {
+      changed: true,
+      reason: `Redirected across domains (${startDomain} -> ${endDomain})`,
+    };
+  }
+
+  const startPath = start.pathname.replace(/\/+$/, "") || "/";
+  const endPath = end.pathname.replace(/\/+$/, "") || "/";
+  if (startPath !== "/" && endPath === "/") {
+    return {
+      changed: true,
+      reason: `Deep path (${startPath}) collapsed to homepage "/"`,
+    };
+  }
+
+  return { changed: false, reason: null };
+}
+
+export function detectSoft404(html: string): string | null {
+  for (const pattern of SOFT_404_PATTERNS) {
+    if (pattern.test(html)) {
+      return `Soft-404 cue matched: ${pattern.source}`;
+    }
+  }
+  return null;
+}
+
+function isCloudflareChallenge(html: string, headers: Headers): boolean {
+  const cfMitigated = headers.get("cf-mitigated");
+  if (cfMitigated && cfMitigated.toLowerCase() === "challenge") {
+    return true;
+  }
+  return CLOUDFLARE_MARKERS.some((rx) => rx.test(html));
+}
+
+function isAmbiguousJsShell(html: string): boolean {
+  const stripped = html
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (
+    stripped.length < 80 &&
+    (/id=["'](?:root|app|__next)["']/i.test(html) ||
+      /enable javascript/i.test(html))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function readUpToBytes(
+  response: Response,
+  maxBytes = MAX_HTML_BYTES
+): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (total >= maxBytes) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+
+  return new TextDecoder("utf-8", { fatal: false }).decode(
+    Buffer.concat(chunks)
+  );
+}
+
+function isNxdomainError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = err.message.toLowerCase();
+  const code = (err as { code?: string }).code?.toUpperCase();
+  return (
+    code === "ENOTFOUND" ||
+    msg.includes("enotfound") ||
+    msg.includes("dns resolution failed")
+  );
+}
+
+function buildFailResult(
+  previousFailStreak: number,
+  httpStatus: number | null,
+  finalUrl: string | null,
+  redirectChain: RedirectHop[],
+  originalParams: string[],
+  reason: string
+): LinkCheckResult {
+  const nextStreak = previousFailStreak + 1;
+  const confirmed = nextStreak >= 2;
+  return {
+    status: confirmed ? "confirmed_broken" : "suspect_fail",
+    httpStatus,
+    finalUrl,
+    redirectChain,
+    originalParams,
+    droppedParams: [],
+    failStreak: nextStreak,
+    statusReason: reason,
+    nextRecheckAt: confirmed
+      ? null
+      : new Date(Date.now() + RETRY_DELAY_MS).toISOString(),
+  };
+}
+
+async function checkDiscordInvite(
+  url: URL,
+  fetchImpl: typeof fetch,
+  timeoutMs: number
+): Promise<{ ok: boolean; reason?: string }> {
+  const parts = url.pathname.split("/").filter(Boolean);
+  const code =
+    url.hostname.toLowerCase().endsWith("discord.gg")
+      ? parts[0]
+      : parts[0]?.toLowerCase() === "invite"
+        ? parts[1]
+        : undefined;
+
+  if (!code) return { ok: true };
+
+  try {
+    const res = await fetchImpl(
+      `https://discord.com/api/v10/invites/${encodeURIComponent(code)}`,
+      {
+        method: "GET",
+        headers: { "User-Agent": BROWSER_USER_AGENT },
+        signal: AbortSignal.timeout(timeoutMs),
+        cache: "no-store",
+      }
+    );
+    if (res.status === 404 || res.status === 410) {
+      return { ok: false, reason: "Discord invite expired or invalid" };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: true };
+  }
+}
+
+export async function checkSingleLink(
+  input: LinkCheckInput,
+  options?: CheckBatchOptions
+): Promise<LinkCheckResult> {
+  const maxHops = options?.maxHops ?? 7;
+  const timeoutMs = options?.timeoutMs ?? 8_000;
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const previousFailStreak = input.previousFailStreak ?? 0;
+
+  if (input.hasFormatTypo) {
+    return {
+      status: "format_typo",
+      httpStatus: null,
+      finalUrl: null,
+      redirectChain: [],
+      originalParams: [],
+      droppedParams: [],
+      failStreak: 0,
+      statusReason: input.typoReason ?? "Malformed URL in video description",
+      nextRecheckAt: null,
+    };
+  }
+
+  let currentUrl = input.url;
+  const redirectChain: RedirectHop[] = [];
+  let finalResponse: Response | null = null;
+  let finalMethod: "HEAD" | "GET" = "HEAD";
+
+  for (let hop = 0; hop <= maxHops; hop++) {
+    try {
+      await validateUrlForFetch(currentUrl, options?.dnsLookup);
+    } catch (err) {
+      if (err instanceof SsrfBlockedError) {
+        if (isNxdomainError(err)) {
+          return buildFailResult(
+            previousFailStreak,
+            null,
+            currentUrl,
+            redirectChain,
+            [],
+            err.message
+          );
+        }
+        return {
+          status: "needs_manual_check",
+          httpStatus: null,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams: [],
+          droppedParams: [],
+          failStreak: 0,
+          statusReason: err.message,
+          nextRecheckAt: null,
+        };
+      }
+      throw err;
+    }
+
+    let res: Response;
+    try {
+      finalMethod = "HEAD";
+      res = await fetchImpl(currentUrl, {
+        method: "HEAD",
+        redirect: "manual",
+        headers: { "User-Agent": BROWSER_USER_AGENT },
+        signal: AbortSignal.timeout(timeoutMs),
+        cache: "no-store",
+      });
+
+      if ([403, 405, 501].includes(res.status)) {
+        finalMethod = "GET";
+        res = await fetchImpl(currentUrl, {
+          method: "GET",
+          redirect: "manual",
+          headers: {
+            "User-Agent": BROWSER_USER_AGENT,
+            Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+          },
+          signal: AbortSignal.timeout(timeoutMs),
+          cache: "no-store",
+        });
+      }
+    } catch (err) {
+      if (isNxdomainError(err)) {
+        return buildFailResult(
+          previousFailStreak,
+          null,
+          currentUrl,
+          redirectChain,
+          [],
+          "DNS NXDOMAIN — domain could not be resolved"
+        );
+      }
+      return {
+        status: "needs_manual_check",
+        httpStatus: null,
+        finalUrl: currentUrl,
+        redirectChain,
+        originalParams: [],
+        droppedParams: [],
+        failStreak: 0,
+        statusReason:
+          err instanceof Error ? `Network timeout/error: ${err.message}` : "Request failed",
+        nextRecheckAt: null,
+      };
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      redirectChain.push({ url: currentUrl, status: res.status });
+      if (!location) {
+        finalResponse = res;
+        break;
+      }
+      if (hop === maxHops) {
+        return {
+          status: "needs_manual_check",
+          httpStatus: res.status,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams: [],
+          droppedParams: [],
+          failStreak: 0,
+          statusReason: `Exceeded max redirect hops (${maxHops})`,
+          nextRecheckAt: null,
+        };
+      }
+      try {
+        currentUrl = new URL(location, currentUrl).toString();
+      } catch {
+        return buildFailResult(
+          previousFailStreak,
+          res.status,
+          currentUrl,
+          redirectChain,
+          [],
+          `Invalid redirect Location header: ${location}`
+        );
+      }
+      continue;
+    }
+
+    finalResponse = res;
+    break;
+  }
+
+  if (!finalResponse) {
+    return {
+      status: "needs_manual_check",
+      httpStatus: null,
+      finalUrl: currentUrl,
+      redirectChain,
+      originalParams: [],
+      droppedParams: [],
+      failStreak: 0,
+      statusReason: "No final HTTP response received",
+      nextRecheckAt: null,
+    };
+  }
+
+  const httpStatus = finalResponse.status;
+  const { originalParams, droppedParams } = detectParamStripping(
+    input.url,
+    currentUrl
+  );
+
+  // Hard 404/410 -> 2-stage retry
+  if (httpStatus === 404 || httpStatus === 410) {
+    return buildFailResult(
+      previousFailStreak,
+      httpStatus,
+      currentUrl,
+      redirectChain,
+      originalParams,
+      `HTTP ${httpStatus} returned`
+    );
+  }
+
+  // Bot-protected / rate-limited / temporary unavailable -> never mark broken
+  if ([403, 429, 503].includes(httpStatus)) {
+    return {
+      status: "needs_manual_check",
+      httpStatus,
+      finalUrl: currentUrl,
+      redirectChain,
+      originalParams,
+      droppedParams,
+      failStreak: 0,
+      statusReason: `HTTP ${httpStatus} (anti-bot or rate limit)`,
+      nextRecheckAt: null,
+    };
+  }
+
+  // Special rot: deprecated goo.gl
+  if (input.linkCategory === "googl") {
+    return {
+      status: "special_rot",
+      httpStatus,
+      finalUrl: currentUrl,
+      redirectChain,
+      originalParams,
+      droppedParams,
+      failStreak: 0,
+      statusReason: "Deprecated goo.gl dynamic link",
+      nextRecheckAt: null,
+    };
+  }
+
+  // Special rot: Drive/Notion login or access-wall redirect
+  if (input.linkCategory === "drive_notion") {
+    try {
+      const finalHost = new URL(currentUrl).hostname.toLowerCase();
+      if (finalHost === "accounts.google.com") {
+        return {
+          status: "special_rot",
+          httpStatus,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams,
+          droppedParams,
+          failStreak: 0,
+          statusReason: "Google Drive/Docs requires sign-in (restricted access)",
+          nextRecheckAt: null,
+        };
+      }
+    } catch {
+      // ignore URL parse error
+    }
+  }
+
+  // Special rot: Discord invite API check
+  if (input.linkCategory === "discord") {
+    try {
+      const discordRes = await checkDiscordInvite(
+        new URL(input.url),
+        fetchImpl,
+        timeoutMs
+      );
+      if (!discordRes.ok) {
+        return {
+          status: "special_rot",
+          httpStatus,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams,
+          droppedParams,
+          failStreak: 0,
+          statusReason: discordRes.reason ?? "Discord invite expired",
+          nextRecheckAt: null,
+        };
+      }
+    } catch {
+      // fallback to HTML check below
+    }
+  }
+
+  // Inspect HTML body (first ~30KB) on 200 OK for Soft-404, Cloudflare, or Special Rot
+  if (httpStatus >= 200 && httpStatus < 300) {
+    const contentType = finalResponse.headers.get("content-type") ?? "";
+    const shouldInspectHtml =
+      contentType.includes("text/html") ||
+      input.linkCategory === "drive_notion" ||
+      input.linkCategory === "discord";
+
+    if (shouldInspectHtml) {
+      let htmlResponse = finalResponse;
+      if (finalMethod === "HEAD") {
+        try {
+          await validateUrlForFetch(currentUrl, options?.dnsLookup);
+          htmlResponse = await fetchImpl(currentUrl, {
+            method: "GET",
+            redirect: "manual",
+            headers: {
+              "User-Agent": BROWSER_USER_AGENT,
+              Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+            },
+            signal: AbortSignal.timeout(timeoutMs),
+            cache: "no-store",
+          });
+        } catch {
+          htmlResponse = finalResponse;
+        }
+      }
+
+      const html = await readUpToBytes(htmlResponse, MAX_HTML_BYTES);
+
+      if (isCloudflareChallenge(html, htmlResponse.headers)) {
+        return {
+          status: "needs_manual_check",
+          httpStatus,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams,
+          droppedParams,
+          failStreak: 0,
+          statusReason: "Cloudflare challenge detected",
+          nextRecheckAt: null,
+        };
+      }
+
+      if (
+        input.linkCategory === "drive_notion" &&
+        (/request access/i.test(html) || /you need access/i.test(html))
+      ) {
+        return {
+          status: "special_rot",
+          httpStatus,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams,
+          droppedParams,
+          failStreak: 0,
+          statusReason: "Drive/Notion page requires access permission",
+          nextRecheckAt: null,
+        };
+      }
+
+      if (
+        input.linkCategory === "discord" &&
+        (/invite invalid/i.test(html) ||
+          /this invite may be expired/i.test(html) ||
+          /unable to accept invite/i.test(html))
+      ) {
+        return {
+          status: "special_rot",
+          httpStatus,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams,
+          droppedParams,
+          failStreak: 0,
+          statusReason: "Discord invite expired or invalid",
+          nextRecheckAt: null,
+        };
+      }
+
+      const soft404Reason = detectSoft404(html);
+      if (soft404Reason) {
+        return {
+          status: "soft_404",
+          httpStatus,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams,
+          droppedParams,
+          failStreak: 0,
+          statusReason: soft404Reason,
+          nextRecheckAt: null,
+        };
+      }
+
+      if (isAmbiguousJsShell(html)) {
+        return {
+          status: "needs_manual_check",
+          httpStatus,
+          finalUrl: currentUrl,
+          redirectChain,
+          originalParams,
+          droppedParams,
+          failStreak: 0,
+          statusReason: "JS-rendered response — verify manually",
+          nextRecheckAt: null,
+        };
+      }
+    }
+  }
+
+  // Affiliate parameter stripping check
+  if (droppedParams.length > 0) {
+    return {
+      status: "param_dropped",
+      httpStatus,
+      finalUrl: currentUrl,
+      redirectChain,
+      originalParams,
+      droppedParams,
+      failStreak: 0,
+      statusReason: `Verify — may use session cookie (dropped: ${droppedParams.join(", ")})`,
+      nextRecheckAt: null,
+    };
+  }
+
+  // Redirect domain change or deep-path collapse check
+  const redirectChange = detectRedirectChange(input.url, currentUrl);
+  if (redirectChange.changed) {
+    return {
+      status: "redirect_changed",
+      httpStatus,
+      finalUrl: currentUrl,
+      redirectChain,
+      originalParams,
+      droppedParams,
+      failStreak: 0,
+      statusReason: redirectChange.reason,
+      nextRecheckAt: null,
+    };
+  }
+
+  return {
+    status: "healthy",
+    httpStatus,
+    finalUrl: currentUrl,
+    redirectChain,
+    originalParams,
+    droppedParams,
+    failStreak: 0,
+    statusReason: null,
+    nextRecheckAt: null,
+  };
+}
+
+/**
+ * Check a batch of links with bounded concurrency and per-domain politeness delay.
+ */
+export async function checkLinksBatch(
+  inputs: LinkCheckInput[],
+  options?: CheckBatchOptions
+): Promise<LinkCheckResult[]> {
+  const concurrency = Math.max(1, options?.concurrency ?? 5);
+  const perDomainDelayMs = options?.perDomainDelayMs ?? 250;
+  const results: LinkCheckResult[] = new Array(inputs.length);
+  const lastDomainHit = new Map<string, number>();
+
+  let nextIndex = 0;
+
+  async function worker() {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= inputs.length) break;
+      const item = inputs[idx]!;
+
+      let domain = "unknown";
+      try {
+        domain = normalizeDomain(new URL(item.url).hostname);
+      } catch {
+        domain = "unknown";
+      }
+
+      if (perDomainDelayMs > 0) {
+        const last = lastDomainHit.get(domain) ?? 0;
+        const elapsed = Date.now() - last;
+        if (elapsed < perDomainDelayMs) {
+          await new Promise((r) => setTimeout(r, perDomainDelayMs - elapsed));
+        }
+        lastDomainHit.set(domain, Date.now());
+      }
+
+      results[idx] = await checkSingleLink(item, options);
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, inputs.length) }, () => worker())
+  );
+
+  return results;
+}

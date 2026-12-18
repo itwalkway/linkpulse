@@ -1,0 +1,385 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { checkLinksBatch } from "@/src/lib/scanner/checker";
+import {
+  extractLinksFromDescription,
+  type ExtractedLink,
+} from "@/src/lib/scanner/extractor";
+import {
+  syncYouTubeChannel,
+  YouTubeSyncError,
+} from "@/src/lib/scanner/youtube";
+import { createSupabaseServerClient } from "@/src/lib/supabase/server";
+
+const SYNC_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
+
+export async function signOutAction() {
+  const supabase = await createSupabaseServerClient();
+  await supabase.auth.signOut();
+  redirect("/auth/login");
+}
+
+export async function markLinkFixedAction(linkId: string, channelId: string) {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Unauthorized");
+
+  await supabase
+    .from("tracked_links")
+    .update({
+      fixed_at: new Date().toISOString(),
+      status: "healthy",
+      fail_streak: 0,
+      next_recheck_at: null,
+    })
+    .eq("id", linkId)
+    .eq("channel_id", channelId);
+
+  revalidatePath(`/dashboard/channels/${channelId}`);
+}
+
+export async function ignoreLinkAction(linkId: string, channelId: string) {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Unauthorized");
+
+  await supabase
+    .from("tracked_links")
+    .update({
+      is_ignored: true,
+      next_recheck_at: null,
+    })
+    .eq("id", linkId)
+    .eq("channel_id", channelId);
+
+  revalidatePath(`/dashboard/channels/${channelId}`);
+}
+
+export async function whitelistDomainAction(
+  channelId: string,
+  vendorDomain: string
+) {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Unauthorized");
+
+  await supabase
+    .from("tracked_links")
+    .update({
+      is_monitored: false,
+      is_ignored: true,
+      next_recheck_at: null,
+    })
+    .eq("channel_id", channelId)
+    .eq("vendor_domain", vendorDomain);
+
+  revalidatePath(`/dashboard/channels/${channelId}`);
+}
+
+export async function syncChannelNowAction(
+  channelId: string
+): Promise<{ ok: boolean; message: string }> {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { ok: false, message: "Unauthorized" };
+  }
+
+  const { data: channel, error: chErr } = await supabase
+    .from("channels")
+    .select("id, youtube_channel_id, last_synced_at")
+    .eq("id", channelId)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+
+  if (chErr || !channel) {
+    return { ok: false, message: "Channel not found." };
+  }
+
+  if (channel.last_synced_at) {
+    const elapsed =
+      Date.now() - new Date(channel.last_synced_at as string).getTime();
+    if (elapsed < SYNC_COOLDOWN_MS) {
+      const minsLeft = Math.ceil((SYNC_COOLDOWN_MS - elapsed) / 60_000);
+      return {
+        ok: false,
+        message: `Sync cooldown active. Try again in ${minsLeft} min.`,
+      };
+    }
+  }
+
+  let syncResult;
+  try {
+    syncResult = await syncYouTubeChannel(channel.youtube_channel_id as string, {
+      maxVideos: 50,
+    });
+  } catch (err) {
+    if (err instanceof YouTubeSyncError) {
+      return { ok: false, message: err.message };
+    }
+    return { ok: false, message: "Failed to sync channel from YouTube." };
+  }
+
+  const { data: existingVideos } = await supabase
+    .from("videos")
+    .select("youtube_video_id, view_count")
+    .eq("channel_id", channelId);
+
+  const prevViewsMap = new Map(
+    (existingVideos ?? []).map((v) => [
+      v.youtube_video_id as string,
+      Number(v.view_count ?? 0),
+    ])
+  );
+
+  const nowIso = new Date().toISOString();
+  const videoPayloads = syncResult.videos.map((v) => {
+    const prev = prevViewsMap.get(v.youtubeVideoId) ?? v.viewCount;
+    const delta = Math.max(0, v.viewCount - prev);
+    return {
+      channel_id: channelId,
+      youtube_video_id: v.youtubeVideoId,
+      title: v.title,
+      description: v.description,
+      published_at: v.publishedAt,
+      previous_view_count: prev,
+      view_count: v.viewCount,
+      view_snapshot_at: nowIso,
+      view_velocity_30d: delta,
+      last_synced_at: nowIso,
+    };
+  });
+
+  if (videoPayloads.length > 0) {
+    await supabase
+      .from("videos")
+      .upsert(videoPayloads, { onConflict: "channel_id,youtube_video_id" });
+  }
+
+  const { data: dbVideos } = await supabase
+    .from("videos")
+    .select("id, youtube_video_id")
+    .eq("channel_id", channelId);
+
+  const videoIdByYt = new Map(
+    (dbVideos ?? []).map((v) => [v.youtube_video_id as string, v.id as string])
+  );
+
+  const uniqueLinks = new Map<string, ExtractedLink>();
+  const occurrences: Array<{
+    videoId: string;
+    normalizedUrl: string;
+    rawUrl: string;
+    lineNumber: number;
+    lineSnippet: string;
+  }> = [];
+
+  for (const video of syncResult.videos) {
+    const dbVid = videoIdByYt.get(video.youtubeVideoId);
+    if (!dbVid) continue;
+    for (const item of extractLinksFromDescription(video.description)) {
+      if (!uniqueLinks.has(item.normalizedUrl)) {
+        uniqueLinks.set(item.normalizedUrl, item);
+      }
+      occurrences.push({
+        videoId: dbVid,
+        normalizedUrl: item.normalizedUrl,
+        rawUrl: item.rawUrl,
+        lineNumber: item.lineNumber,
+        lineSnippet: item.lineSnippet,
+      });
+    }
+  }
+
+  if (uniqueLinks.size > 0) {
+    const { data: existingLinks } = await supabase
+      .from("tracked_links")
+      .select("normalized_url")
+      .eq("channel_id", channelId);
+
+    const existingSet = new Set(
+      (existingLinks ?? []).map((l) => l.normalized_url as string)
+    );
+
+    const newPayloads = Array.from(uniqueLinks.values())
+      .filter((l) => !existingSet.has(l.normalizedUrl))
+      .map((l) => ({
+        channel_id: channelId,
+        normalized_url: l.normalizedUrl,
+        vendor_domain: l.vendorDomain,
+        link_category: l.linkCategory,
+        is_monitored: l.isMonitored,
+        is_ignored: false,
+        status: l.hasFormatTypo ? "format_typo" : "pending",
+        original_params: l.originalParams,
+        status_reason: l.typoReason,
+      }));
+
+    if (newPayloads.length > 0) {
+      await supabase
+        .from("tracked_links")
+        .upsert(newPayloads, { onConflict: "channel_id,normalized_url" });
+    }
+  }
+
+  const { data: allLinks } = await supabase
+    .from("tracked_links")
+    .select("id, normalized_url, link_category, fail_streak, status, is_monitored, is_ignored")
+    .eq("channel_id", channelId);
+
+  const linkIdByNorm = new Map(
+    (allLinks ?? []).map((l) => [l.normalized_url as string, l.id as string])
+  );
+
+  if (occurrences.length > 0) {
+    const seen = new Set<string>();
+    const vlRows = occurrences
+      .map((o) => {
+        const lid = linkIdByNorm.get(o.normalizedUrl);
+        if (!lid) return null;
+        const key = `${o.videoId}:${lid}:${o.lineNumber}`;
+        if (seen.has(key)) return null;
+        seen.add(key);
+        return {
+          video_id: o.videoId,
+          link_id: lid,
+          raw_url: o.rawUrl,
+          line_number: o.lineNumber,
+          line_snippet: o.lineSnippet,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+
+    if (vlRows.length > 0) {
+      await supabase
+        .from("video_links")
+        .upsert(vlRows, { onConflict: "video_id,link_id,line_number" });
+    }
+  }
+
+  const toCheck = (allLinks ?? [])
+    .filter(
+      (l) =>
+        l.is_monitored &&
+        !l.is_ignored &&
+        l.status !== "format_typo"
+    )
+    .slice(0, 30);
+
+  if (toCheck.length > 0) {
+    const results = await checkLinksBatch(
+      toCheck.map((l) => ({
+        url: l.normalized_url as string,
+        linkCategory: l.link_category as ExtractedLink["linkCategory"],
+        previousFailStreak: Number(l.fail_streak ?? 0),
+      })),
+      { concurrency: 6, perDomainDelayMs: 150, timeoutMs: 6000 }
+    );
+
+    const checkedAt = new Date().toISOString();
+    for (let i = 0; i < toCheck.length; i++) {
+      const link = toCheck[i]!;
+      const res = results[i];
+      if (!res) continue;
+
+      await supabase
+        .from("tracked_links")
+        .update({
+          status: res.status,
+          http_status: res.httpStatus,
+          final_url: res.finalUrl,
+          redirect_chain: res.redirectChain,
+          dropped_params: res.droppedParams,
+          fail_streak: res.failStreak,
+          status_reason: res.statusReason,
+          last_checked_at: checkedAt,
+          next_recheck_at: res.nextRecheckAt,
+        })
+        .eq("id", link.id as string);
+    }
+  }
+
+  await supabase
+    .from("channels")
+    .update({
+      title: syncResult.channel.title,
+      handle: syncResult.channel.handle,
+      thumbnail_url: syncResult.channel.thumbnailUrl,
+      last_synced_at: nowIso,
+    })
+    .eq("id", channelId);
+
+  revalidatePath(`/dashboard/channels/${channelId}`);
+  return { ok: true, message: "Channel synced and links checked." };
+}
+
+const SettingsSchema = z.object({
+  notificationEmail: z.string().trim().email("Enter a valid email address."),
+  weeklyDigestEnabled: z.boolean(),
+});
+
+export async function updateProfileSettingsAction(
+  notificationEmail: string,
+  weeklyDigestEnabled: boolean
+): Promise<{ ok: boolean; message: string }> {
+  const parsed = SettingsSchema.safeParse({
+    notificationEmail,
+    weeklyDigestEnabled,
+  });
+  if (!parsed.success) {
+    return {
+      ok: false,
+      message: parsed.error.issues[0]?.message ?? "Invalid settings.",
+    };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, message: "Unauthorized" };
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      notification_email: parsed.data.notificationEmail,
+      weekly_digest_enabled: parsed.data.weeklyDigestEnabled,
+    })
+    .eq("id", user.id);
+
+  if (error) {
+    return { ok: false, message: "Failed to save settings." };
+  }
+
+  revalidatePath("/dashboard/settings");
+  return { ok: true, message: "Settings saved." };
+}
+
+export async function deleteChannelAction(channelId: string) {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Unauthorized");
+
+  await supabase
+    .from("channels")
+    .delete()
+    .eq("id", channelId)
+    .eq("owner_id", user.id);
+
+  revalidatePath("/dashboard");
+  revalidatePath("/dashboard/settings");
+  redirect("/dashboard");
+}

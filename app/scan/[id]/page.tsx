@@ -1,0 +1,406 @@
+import { Suspense } from "react";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  Link2,
+  ShieldAlert,
+} from "lucide-react";
+import { verifyTokenHash } from "@/src/lib/security/tokens";
+import { getSupabaseAdmin } from "@/src/lib/supabase/admin";
+import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
+
+export const metadata: Metadata = {
+  title: "Channel Scan Report",
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
+
+type ScanPageProps = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ t?: string }>;
+};
+
+interface IssueBadgeConfig {
+  label: string;
+  classes: string;
+}
+
+const STATUS_BADGES: Record<string, IssueBadgeConfig> = {
+  confirmed_broken: {
+    label: "Broken",
+    classes:
+      "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900",
+  },
+  suspect_fail: {
+    label: "Broken (Retry Pending)",
+    classes:
+      "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900",
+  },
+  param_dropped: {
+    label: "Param Dropped",
+    classes:
+      "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900",
+  },
+  redirect_changed: {
+    label: "Redirected",
+    classes:
+      "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900",
+  },
+  soft_404: {
+    label: "Broken (Soft-404)",
+    classes:
+      "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900",
+  },
+  special_rot: {
+    label: "Special Rot",
+    classes:
+      "bg-orange-50 text-orange-800 border-orange-200 dark:bg-orange-950/50 dark:text-orange-300 dark:border-orange-900",
+  },
+  format_typo: {
+    label: "Formatting Typo",
+    classes:
+      "bg-purple-50 text-purple-800 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-900",
+  },
+  needs_manual_check: {
+    label: "Needs Manual Check",
+    classes:
+      "bg-zinc-100 text-zinc-700 border-zinc-300 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700",
+  },
+};
+
+interface OccurrenceRow {
+  line_number: number;
+  line_snippet: string;
+  videos: {
+    youtube_video_id: string;
+    title: string | null;
+    view_count: number;
+  } | null;
+}
+
+interface TrackedLinkRow {
+  id: string;
+  normalized_url: string;
+  vendor_domain: string;
+  link_category: string;
+  status: string;
+  http_status: number | null;
+  final_url: string | null;
+  dropped_params: string[] | null;
+  status_reason: string | null;
+  is_monitored: boolean;
+  video_links: OccurrenceRow[];
+}
+
+function AccessDeniedState() {
+  return (
+    <div className="mx-auto max-w-xl px-4 py-16 text-center">
+      <ShieldAlert className="mx-auto h-10 w-10 text-amber-600" />
+      <h1 className="mt-4 text-xl font-semibold text-zinc-950 dark:text-zinc-50">
+        Invalid or missing scan access token
+      </h1>
+      <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+        Public scan reports require the private token link generated when the
+        scan ran. Run a fresh scan below to inspect any channel.
+      </p>
+      <Link
+        href="/"
+        className="mt-6 inline-flex items-center rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700"
+      >
+        Run a new free scan
+      </Link>
+    </div>
+  );
+}
+
+async function ScanReportContent({ params, searchParams }: ScanPageProps) {
+  const { id } = await params;
+  const { t: token } = await searchParams;
+
+  if (!token) {
+    return <AccessDeniedState />;
+  }
+
+  const supabase = getSupabaseAdmin();
+
+  const { data: job, error: jobErr } = await supabase
+    .from("scan_jobs")
+    .select(
+      "id, channel_id, status, videos_scanned, links_found, issues_found, access_token_hash, created_at"
+    )
+    .eq("id", id)
+    .maybeSingle();
+
+  if (jobErr || !job) {
+    notFound();
+  }
+
+  if (
+    !job.access_token_hash ||
+    !verifyTokenHash(token, job.access_token_hash as string)
+  ) {
+    return <AccessDeniedState />;
+  }
+
+  const { data: channel } = await supabase
+    .from("channels")
+    .select("id, title, handle, youtube_channel_id")
+    .eq("id", job.channel_id)
+    .single();
+
+  const { data: rawLinks } = await supabase
+    .from("tracked_links")
+    .select(
+      `
+      id,
+      normalized_url,
+      vendor_domain,
+      link_category,
+      status,
+      http_status,
+      final_url,
+      dropped_params,
+      status_reason,
+      is_monitored,
+      video_links (
+        line_number,
+        line_snippet,
+        videos (
+          youtube_video_id,
+          title,
+          view_count
+        )
+      )
+    `
+    )
+    .eq("channel_id", job.channel_id);
+
+  const links = (rawLinks ?? []) as unknown as TrackedLinkRow[];
+  const issueLinks = links
+    .filter((l) => l.status in STATUS_BADGES)
+    .sort((a, b) => {
+      const viewsA = a.video_links.reduce(
+        (sum, vl) => sum + (vl.videos?.view_count ?? 0),
+        0
+      );
+      const viewsB = b.video_links.reduce(
+        (sum, vl) => sum + (vl.videos?.view_count ?? 0),
+        0
+      );
+      return viewsB - viewsA;
+    });
+
+  const pendingCount = links.filter(
+    (l) => l.is_monitored && l.status === "pending"
+  ).length;
+  const healthyCount = links.filter((l) => l.status === "healthy").length;
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6">
+      {/* Header & Summary */}
+      <div className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-emerald-600">
+              Free Zero-OAuth Scan Report
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+              {channel?.title ?? "YouTube Channel"}
+            </h1>
+            {channel?.handle ? (
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                {channel.handle}
+              </p>
+            ) : null}
+          </div>
+
+          <Link
+            href={`/auth/signup?claim=${encodeURIComponent(job.channel_id as string)}&t=${encodeURIComponent(token)}`}
+            className="inline-flex items-center justify-center rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700"
+          >
+            Save this channel &amp; enable weekly auto-monitoring (no OAuth
+            required)
+          </Link>
+        </div>
+
+        <div className="mt-6 grid grid-cols-2 gap-4 border-t border-zinc-100 pt-5 sm:grid-cols-4 dark:border-zinc-800">
+          <div>
+            <div className="text-xs text-zinc-500">Videos Scanned</div>
+            <div className="mt-1 text-xl font-semibold text-zinc-950 dark:text-zinc-50">
+              {job.videos_scanned}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-zinc-500">Unique Links Found</div>
+            <div className="mt-1 text-xl font-semibold text-zinc-950 dark:text-zinc-50">
+              {job.links_found}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-zinc-500">Issues Flagged</div>
+            <div className="mt-1 text-xl font-semibold text-amber-600">
+              {issueLinks.length}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-zinc-500">Verified Healthy</div>
+            <div className="mt-1 text-xl font-semibold text-emerald-600">
+              {healthyCount}
+            </div>
+          </div>
+        </div>
+
+        {pendingCount > 0 ? (
+          <p className="mt-4 rounded-md bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:bg-zinc-800/60 dark:text-zinc-300">
+            {pendingCount} additional monitored links are queued as{" "}
+            <code>pending</code> to keep the instant free scan fast. Claim this
+            channel to check all remaining links automatically.
+          </p>
+        ) : null}
+      </div>
+
+      {/* Grouped Findings */}
+      <section className="mt-8 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
+            Priority Fix Queue (Grouped by Link)
+          </h2>
+          <span className="text-xs text-zinc-500">
+            Sorted by combined affected views
+          </span>
+        </div>
+
+        {issueLinks.length === 0 ? (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-8 text-center dark:border-emerald-900 dark:bg-emerald-950/30">
+            <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
+            <h3 className="mt-3 font-semibold text-zinc-950 dark:text-zinc-50">
+              No broken or leaking links detected in the checked batch
+            </h3>
+            <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+              Save this channel to run weekly background checks and get email
+              alerts if a sponsor domain or affiliate parameter breaks later.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {issueLinks.map((link) => {
+              const badge = STATUS_BADGES[link.status]!;
+              const affectedVideos = link.video_links.filter((vl) => vl.videos);
+              const totalViews = affectedVideos.reduce(
+                (sum, vl) => sum + (vl.videos?.view_count ?? 0),
+                0
+              );
+
+              return (
+                <div
+                  key={link.id}
+                  className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.classes}`}
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          {badge.label}
+                        </span>
+                        <span className="text-xs font-medium text-zinc-500">
+                          1 link → {affectedVideos.length}{" "}
+                          {affectedVideos.length === 1 ? "video" : "videos"} ·{" "}
+                          {totalViews.toLocaleString()} combined views
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 break-all font-mono text-sm text-zinc-950 dark:text-zinc-50">
+                        <Link2 className="h-4 w-4 shrink-0 text-zinc-400" />
+                        <span>{link.normalized_url}</span>
+                      </div>
+
+                      {link.final_url &&
+                      link.final_url !== link.normalized_url ? (
+                        <p className="break-all font-mono text-xs text-zinc-500">
+                          Final URL: {link.final_url}
+                        </p>
+                      ) : null}
+
+                      {link.status_reason ? (
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                          Reason: {link.status_reason}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Affected videos list */}
+                  <div className="mt-4 divide-y divide-zinc-100 rounded-lg border border-zinc-100 bg-zinc-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950/50">
+                    {affectedVideos.map((vl, idx) => {
+                      const video = vl.videos!;
+                      const studioUrl = `https://studio.youtube.com/video/${video.youtube_video_id}/edit`;
+                      return (
+                        <div
+                          key={`${video.youtube_video_id}-${vl.line_number}-${idx}`}
+                          className="flex flex-col justify-between gap-3 p-3 sm:flex-row sm:items-center"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                              <span className="truncate">
+                                {video.title || video.youtube_video_id}
+                              </span>
+                              <span className="shrink-0 text-xs font-normal text-zinc-500">
+                                {video.view_count.toLocaleString()} views
+                              </span>
+                            </div>
+                            <p className="truncate font-mono text-xs text-zinc-500">
+                              Line {vl.line_number}: {vl.line_snippet}
+                            </p>
+                          </div>
+
+                          <a
+                            href={studioUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                          >
+                            Edit in YouTube Studio
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export default function ScanReportPage(props: ScanPageProps) {
+  return (
+    <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+      <SiteHeader />
+      <main className="flex-1">
+        <Suspense
+          fallback={
+            <div className="mx-auto max-w-5xl px-4 py-16 text-center text-sm text-zinc-500">
+              Loading scan report...
+            </div>
+          }
+        >
+          <ScanReportContent {...props} />
+        </Suspense>
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}
