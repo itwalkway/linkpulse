@@ -182,9 +182,23 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
     .eq("channel_id", job.channel_id);
 
   const links = (rawLinks ?? []) as unknown as TrackedLinkRow[];
+  const monitoredLinksCount = links.filter((l) => l.is_monitored).length;
+  const unmonitoredCount = links.length - monitoredLinksCount;
+
+  const actionableIssueCount = links.filter(
+    (l) => l.status in STATUS_BADGES && l.status !== "needs_manual_check"
+  ).length;
+  const manualCheckCount = links.filter(
+    (l) => l.status === "needs_manual_check"
+  ).length;
+
   const issueLinks = links
     .filter((l) => l.status in STATUS_BADGES)
     .sort((a, b) => {
+      const aIsManual = a.status === "needs_manual_check" ? 1 : 0;
+      const bIsManual = b.status === "needs_manual_check" ? 1 : 0;
+      if (aIsManual !== bIsManual) return aIsManual - bIsManual;
+
       const viewsA = a.video_links.reduce(
         (sum, vl) => sum + (vl.videos?.view_count ?? 0),
         0
@@ -229,7 +243,7 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
           </Link>
         </div>
 
-        <div className="mt-6 grid grid-cols-2 gap-4 border-t border-zinc-100 pt-5 sm:grid-cols-4 dark:border-zinc-800">
+        <div className="mt-6 grid grid-cols-2 gap-4 border-t border-zinc-100 pt-5 sm:grid-cols-5 dark:border-zinc-800">
           <div>
             <div className="text-xs text-zinc-500">Videos Scanned</div>
             <div className="mt-1 text-xl font-semibold text-zinc-950 dark:text-zinc-50">
@@ -241,11 +255,21 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
             <div className="mt-1 text-xl font-semibold text-zinc-950 dark:text-zinc-50">
               {job.links_found}
             </div>
+            <div className="mt-0.5 text-[11px] text-zinc-500">
+              {monitoredLinksCount} monitored · {unmonitoredCount}{" "}
+              social/unmonitored skipped
+            </div>
           </div>
           <div>
             <div className="text-xs text-zinc-500">Issues Flagged</div>
             <div className="mt-1 text-xl font-semibold text-amber-600">
-              {issueLinks.length}
+              {actionableIssueCount}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-zinc-500">Needs Manual Check</div>
+            <div className="mt-1 text-xl font-semibold text-zinc-700 dark:text-zinc-300">
+              {manualCheckCount}
             </div>
           </div>
           <div>
@@ -258,9 +282,9 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
 
         {pendingCount > 0 ? (
           <p className="mt-4 rounded-md bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:bg-zinc-800/60 dark:text-zinc-300">
-            {pendingCount} additional monitored links are queued as{" "}
-            <code>pending</code> to keep the instant free scan fast. Claim this
-            channel to check all remaining links automatically.
+            {pendingCount} more {pendingCount === 1 ? "link is" : "links are"}{" "}
+            queued to be checked — claim this channel to finish scanning
+            automatically.
           </p>
         ) : null}
       </div>
