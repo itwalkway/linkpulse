@@ -2,8 +2,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 const AdminEnvSchema = z.object({
-  NEXT_PUBLIC_SUPABASE_URL: z.string().url(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(20),
+  NEXT_PUBLIC_SUPABASE_URL: z.string().trim().url(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().trim().min(20),
 });
 
 let cachedAdminClient: SupabaseClient | null = null;
@@ -27,8 +27,11 @@ export function getSupabaseAdmin(): SupabaseClient {
   });
 
   if (!parsed.success) {
+    const missingFields = parsed.error.issues
+      .map((i) => i.path.join("."))
+      .join(", ");
     throw new Error(
-      "Missing or invalid NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY."
+      `Missing or invalid environment variable(s): ${missingFields}`
     );
   }
 
