@@ -138,6 +138,91 @@ describe("affiliate param stripping & checker heuristics", () => {
     assert.equal(res.finalUrl, "https://ai.danmartell.com/workshop");
   });
 
+  it("treats branded redirect to campaign subdomain with UTMs as healthy on first scan", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://go.danmartell.com")) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location:
+              "https://ai.danmartell.com/?utm_source=youtube&utm_medium=video&utm_campaign=aifw&utm_content=LF742",
+          },
+        });
+      }
+      return new Response("<html><body>AI Founder Workshop</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      {
+        url: "https://go.danmartell.com/aifw-yt-video-lf742",
+        linkCategory: "resource",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "healthy");
+    assert.equal(
+      res.finalUrl,
+      "https://ai.danmartell.com/?utm_source=youtube&utm_medium=video&utm_campaign=aifw&utm_content=LF742"
+    );
+  });
+
+  it("flags branded redirect collapsing to bare www homepage without UTMs as redirect_changed", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://go.brand.com")) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://www.brand.com/" },
+        });
+      }
+      return new Response("<html><body>Brand Home</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      {
+        url: "https://go.brand.com/expired-offer",
+        linkCategory: "resource",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "redirect_changed");
+  });
+
+  it("flags same-host deep path collapse to homepage as redirect_changed", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://saas.com/old-pricing") {
+        return new Response(null, {
+          status: 301,
+          headers: { location: "https://saas.com/" },
+        });
+      }
+      return new Response("<html><body>SaaS Home</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      {
+        url: "https://saas.com/old-pricing",
+        linkCategory: "resource",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "redirect_changed");
+  });
+
   it("treats healthy known shorteners (bit.ly -> buybackyourtime.com) as healthy on first scan", async () => {
     const mockFetch: typeof fetch = async (input) => {
       const url = typeof input === "string" ? input : input.toString();

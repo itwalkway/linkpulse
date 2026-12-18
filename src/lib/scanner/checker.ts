@@ -157,6 +157,53 @@ export function detectParamStripping(
   };
 }
 
+const BRANDED_REDIRECT_PREFIXES = new Set([
+  "go",
+  "link",
+  "links",
+  "get",
+  "try",
+  "r",
+  "trk",
+  "click",
+  "url",
+  "go2",
+]);
+
+const CAMPAIGN_PARAM_KEYS = new Set([
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_content",
+  "utm_term",
+  "ref",
+  "via",
+  "aff",
+  "fp_ref",
+  "tag",
+]);
+
+function isBrandedRedirectSubdomain(hostname: string, rootDomain: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower === rootDomain || !lower.endsWith(`.${rootDomain}`)) return false;
+  const sub = lower.slice(0, -(rootDomain.length + 1));
+  return BRANDED_REDIRECT_PREFIXES.has(sub);
+}
+
+function isDedicatedCampaignSubdomain(hostname: string, rootDomain: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower !== rootDomain && lower !== `www.${rootDomain}`;
+}
+
+function hasCampaignTrackingParams(url: URL): boolean {
+  for (const key of url.searchParams.keys()) {
+    if (CAMPAIGN_PARAM_KEYS.has(key.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function detectRedirectChange(
   initialUrl: string,
   finalUrl: string,
@@ -224,6 +271,42 @@ export function detectRedirectChange(
   const startPath = start.pathname.replace(/\/+$/, "") || "/";
   const endPath = end.pathname.replace(/\/+$/, "") || "/";
   if (startPath !== "/" && endPath === "/") {
+    const startHost = start.hostname.toLowerCase();
+    const endHost = end.hostname.toLowerCase();
+
+    const isIntentionalBrandedCampaign =
+      isBrandedRedirectSubdomain(startHost, startRoot) &&
+      (isDedicatedCampaignSubdomain(endHost, endRoot) ||
+        hasCampaignTrackingParams(end));
+
+    if (isIntentionalBrandedCampaign) {
+      if (previousFinalUrl) {
+        try {
+          const prevUrl = new URL(previousFinalUrl);
+          if (
+            prevUrl.hostname.toLowerCase() !== endHost ||
+            (prevUrl.pathname.replace(/\/+$/, "") || "/") !== endPath
+          ) {
+            return {
+              changed: true,
+              reason: `Branded redirect destination changed (${prevUrl.hostname} -> ${endHost})`,
+              isShortener: false,
+              shortenerLabel: null,
+            };
+          }
+        } catch {
+          // ignore invalid previousFinalUrl
+        }
+      }
+
+      return {
+        changed: false,
+        reason: null,
+        isShortener: false,
+        shortenerLabel: null,
+      };
+    }
+
     return {
       changed: true,
       reason: `Deep path (${startPath}) collapsed to homepage "/"`,
