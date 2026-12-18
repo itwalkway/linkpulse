@@ -129,8 +129,9 @@ export function PriorityFixQueue({
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-500">
-              Based on delta views across affected videos ({totalAffectedVelocity.toLocaleString()}{" "}
-              recent views) and your editable CTR assumption.
+              {totalAffectedVelocity > 0
+                ? `Based on delta views across affected videos (${totalAffectedVelocity.toLocaleString()} recent views) and your editable CTR assumption.`
+                : "View velocity populates after your next sync compares view deltas."}
             </p>
           </div>
 

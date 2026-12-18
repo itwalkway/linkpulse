@@ -190,7 +190,7 @@ export async function POST(request: NextRequest) {
     view_count: v.viewCount,
     previous_view_count: v.viewCount,
     view_snapshot_at: nowIso,
-    view_velocity_30d: v.viewCount,
+    view_velocity_30d: 0,
     last_synced_at: nowIso,
   }));
 

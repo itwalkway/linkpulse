@@ -272,6 +272,7 @@ async function checkDiscordInvite(
       `https://discord.com/api/v10/invites/${encodeURIComponent(code)}`,
       {
         method: "GET",
+        redirect: "manual",
         headers: { "User-Agent": BROWSER_USER_AGENT },
         signal: AbortSignal.timeout(timeoutMs),
         cache: "no-store",
