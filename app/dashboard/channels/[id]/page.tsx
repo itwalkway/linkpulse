@@ -7,6 +7,7 @@ import {
   type FixQueueItem,
 } from "@/src/components/dashboard/fix-queue";
 import { SyncChannelButton } from "@/src/components/dashboard/sync-button";
+import { deduplicateVideoOccurrences } from "@/src/lib/scanner/dedup";
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 
 interface OccurrenceQueryRow {
@@ -129,7 +130,7 @@ async function ChannelDashboardContent({
   ).length;
 
   const queueItems: FixQueueItem[] = activeIssues.map((l) => {
-    const occurrences = l.video_links
+    const rawOccurrences = l.video_links
       .filter((vl) => vl.videos !== null)
       .map((vl) => ({
         videoId: vl.videos!.id,
@@ -141,11 +142,7 @@ async function ChannelDashboardContent({
         lineSnippet: vl.line_snippet,
       }));
 
-    const combinedViews = occurrences.reduce((s, o) => s + o.viewCount, 0);
-    const combinedVelocity30d = occurrences.reduce(
-      (s, o) => s + o.viewVelocity30d,
-      0
-    );
+    const stats = deduplicateVideoOccurrences(rawOccurrences);
 
     return {
       id: l.id,
@@ -155,9 +152,11 @@ async function ChannelDashboardContent({
       status: l.status,
       finalUrl: l.final_url,
       statusReason: l.status_reason,
-      occurrences,
-      combinedViews,
-      combinedVelocity30d,
+      uniqueVideos: stats.uniqueVideos,
+      uniqueVideoCount: stats.uniqueVideoCount,
+      totalMentions: stats.totalMentions,
+      combinedViews: stats.combinedViews,
+      combinedVelocity30d: stats.combinedVelocity30d,
     };
   });
 

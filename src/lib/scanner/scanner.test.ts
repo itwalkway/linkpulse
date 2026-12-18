@@ -6,7 +6,9 @@ import {
   detectParamStripping,
   detectRedirectChange,
   detectSoft404,
+  getRegistrableDomain,
 } from "./checker";
+import { deduplicateVideoOccurrences } from "./dedup";
 import { SsrfBlockedError, validateUrlForFetch } from "./ssrf";
 
 describe("extractor", () => {
@@ -107,6 +109,98 @@ describe("affiliate param stripping & checker heuristics", () => {
     assert.ok(detectSoft404("<html><title>Page Not Found</title></html>"));
     assert.ok(detectSoft404("<div>Sorry, this offer expired last week.</div>"));
     assert.equal(detectSoft404("<html><body>Welcome to SaaS</body></html>"), null);
+  });
+
+  it("treats same-brand subdomain redirects (go.danmartell.com -> ai.danmartell.com) as healthy", async () => {
+    assert.equal(getRegistrableDomain("go.danmartell.com"), "danmartell.com");
+    assert.equal(getRegistrableDomain("ai.danmartell.com"), "danmartell.com");
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://go.danmartell.com")) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://ai.danmartell.com/workshop" },
+        });
+      }
+      return new Response("<html><body>AI Workshop</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      { url: "https://go.danmartell.com/free", linkCategory: "resource" },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "healthy");
+    assert.equal(res.finalUrl, "https://ai.danmartell.com/workshop");
+  });
+
+  it("treats healthy known shorteners (bit.ly -> buybackyourtime.com) as healthy on first scan", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://bit.ly")) {
+        return new Response(null, {
+          status: 301,
+          headers: { location: "https://buybackyourtime.com/" },
+        });
+      }
+      return new Response("<html><body>Buy Back Your Time</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const firstScan = await checkSingleLink(
+      { url: "https://bit.ly/3xYz", linkCategory: "affiliate_tool" },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(firstScan.status, "healthy");
+    assert.equal(firstScan.isShortener, true);
+    assert.equal(firstScan.shortenerLabel, "Shortener → buybackyourtime.com");
+
+    // Subsequent re-check if destination domain changed later
+    const laterScan = await checkSingleLink(
+      {
+        url: "https://bit.ly/3xYz",
+        linkCategory: "affiliate_tool",
+        previousFinalUrl: "https://differentdomain.com/",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(laterScan.status, "redirect_changed");
+  });
+
+  it("deduplicates multiple mentions of the same link within 1 video", () => {
+    const stats = deduplicateVideoOccurrences([
+      {
+        videoId: "vid-1",
+        youtubeVideoId: "abc123",
+        videoTitle: "How to Buy Back Your Time",
+        viewCount: 51459,
+        viewVelocity30d: 1200,
+        lineNumber: 1,
+        lineSnippet: "Get the book: https://buybackyourtime.com",
+      },
+      {
+        videoId: "vid-1",
+        youtubeVideoId: "abc123",
+        videoTitle: "How to Buy Back Your Time",
+        viewCount: 51459,
+        viewVelocity30d: 1200,
+        lineNumber: 27,
+        lineSnippet: "Mentioned again: https://buybackyourtime.com",
+      },
+    ]);
+
+    assert.equal(stats.uniqueVideoCount, 1);
+    assert.equal(stats.totalMentions, 2);
+    assert.equal(stats.combinedViews, 51459);
+    assert.equal(stats.combinedVelocity30d, 1200);
+    assert.equal(stats.uniqueVideos[0]!.mentions.length, 2);
   });
 
   it("implements 2-stage retry (suspect_fail -> confirmed_broken) on 404", async () => {

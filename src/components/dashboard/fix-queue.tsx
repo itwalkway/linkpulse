@@ -11,21 +11,12 @@ import {
   Link2,
   ShieldCheck,
 } from "lucide-react";
+import type { DeduplicatedVideoEntry } from "@/src/lib/scanner/dedup";
 import {
   ignoreLinkAction,
   markLinkFixedAction,
   whitelistDomainAction,
 } from "@/app/dashboard/actions";
-
-export interface FixQueueOccurrence {
-  videoId: string;
-  youtubeVideoId: string;
-  videoTitle: string;
-  viewCount: number;
-  viewVelocity30d: number;
-  lineNumber: number;
-  lineSnippet: string;
-}
 
 export interface FixQueueItem {
   id: string;
@@ -35,7 +26,9 @@ export interface FixQueueItem {
   status: string;
   finalUrl: string | null;
   statusReason: string | null;
-  occurrences: FixQueueOccurrence[];
+  uniqueVideos: DeduplicatedVideoEntry[];
+  uniqueVideoCount: number;
+  totalMentions: number;
   combinedViews: number;
   combinedVelocity30d: number;
 }
@@ -241,14 +234,19 @@ export function PriorityFixQueue({
                           {badge.label}
                         </span>
                         <span className="text-xs font-medium text-zinc-500">
-                          1 link across {item.occurrences.length}{" "}
-                          {item.occurrences.length === 1 ? "video" : "videos"} •{" "}
-                          ~{item.combinedViews.toLocaleString()} views
+                          {item.uniqueVideoCount}{" "}
+                          {item.uniqueVideoCount === 1 ? "video" : "videos"}
+                          {item.totalMentions > item.uniqueVideoCount
+                            ? ` (${item.totalMentions} mentions)`
+                            : ""}{" "}
+                          • ~{item.combinedViews.toLocaleString()} views
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5 break-all font-mono text-sm text-zinc-950 dark:text-zinc-50">
-                        <Link2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                        <span>{item.normalizedUrl}</span>
+                      <div className="flex min-w-0 items-start gap-1.5 font-mono text-sm text-zinc-950 dark:text-zinc-50">
+                        <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <span className="min-w-0 break-all [overflow-wrap:anywhere]">
+                          {item.normalizedUrl}
+                        </span>
                       </div>
                       {item.statusReason ? (
                         <p className="text-xs text-zinc-500">
@@ -303,28 +301,35 @@ export function PriorityFixQueue({
 
                 {isExpanded ? (
                   <div className="divide-y divide-zinc-100 border-t border-zinc-100 bg-zinc-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950/50">
-                    {item.occurrences.map((occ, idx) => (
+                    {item.uniqueVideos.map((video) => (
                       <div
-                        key={`${occ.youtubeVideoId}-${occ.lineNumber}-${idx}`}
+                        key={video.youtubeVideoId}
                         className="flex flex-col justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-2 text-sm font-medium">
-                            <span className="truncate">{occ.videoTitle}</span>
+                            <span className="truncate">{video.videoTitle}</span>
                             <span className="shrink-0 text-xs font-normal text-zinc-500">
-                              {occ.viewCount.toLocaleString()} views
+                              {video.viewCount.toLocaleString()} views
                             </span>
                           </div>
-                          <p className="truncate font-mono text-xs text-zinc-500">
-                            Line {occ.lineNumber}: {occ.lineSnippet}
-                          </p>
+                          <div className="space-y-0.5">
+                            {video.mentions.map((m, idx) => (
+                              <p
+                                key={`${video.youtubeVideoId}-${m.lineNumber}-${idx}`}
+                                className="break-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-500"
+                              >
+                                Line {m.lineNumber}: {m.lineSnippet}
+                              </p>
+                            ))}
+                          </div>
                         </div>
 
                         <a
-                          href={`https://studio.youtube.com/video/${occ.youtubeVideoId}/edit`}
+                          href={`https://studio.youtube.com/video/${video.youtubeVideoId}/edit`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                          className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 sm:self-center dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
                         >
                           Open in YouTube Studio
                           <ExternalLink className="h-3.5 w-3.5" />

@@ -235,7 +235,9 @@ export async function syncChannelNowAction(
 
   const { data: allLinks } = await supabase
     .from("tracked_links")
-    .select("id, normalized_url, link_category, fail_streak, status, is_monitored, is_ignored")
+    .select(
+      "id, normalized_url, link_category, fail_streak, final_url, status, is_monitored, is_ignored"
+    )
     .eq("channel_id", channelId);
 
   const linkIdByNorm = new Map(
@@ -283,6 +285,7 @@ export async function syncChannelNowAction(
         url: l.normalized_url as string,
         linkCategory: l.link_category as ExtractedLink["linkCategory"],
         previousFailStreak: Number(l.fail_streak ?? 0),
+        previousFinalUrl: (l.final_url as string | null) ?? null,
       })),
       { concurrency: 6, perDomainDelayMs: 150, timeoutMs: 6000 }
     );

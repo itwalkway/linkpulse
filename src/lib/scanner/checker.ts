@@ -1,3 +1,4 @@
+import { getDomain } from "tldts";
 import type { LinkCategory } from "./extractor";
 import { SsrfBlockedError, validateUrlForFetch, type DnsLookupFn } from "./ssrf";
 
@@ -22,6 +23,7 @@ export interface LinkCheckInput {
   url: string;
   linkCategory: LinkCategory;
   previousFailStreak?: number;
+  previousFinalUrl?: string | null;
   hasFormatTypo?: boolean;
   typoReason?: string | null;
 }
@@ -36,6 +38,8 @@ export interface LinkCheckResult {
   failStreak: number;
   statusReason: string | null;
   nextRecheckAt: string | null;
+  isShortener?: boolean;
+  shortenerLabel?: string | null;
 }
 
 export interface CheckBatchOptions {
@@ -80,8 +84,42 @@ const CLOUDFLARE_MARKERS: RegExp[] = [
   /enable javascript and cookies to continue/i,
 ];
 
+const KNOWN_URL_SHORTENERS = new Set([
+  "bit.ly",
+  "vist.ly",
+  "tinyurl.com",
+  "ow.ly",
+  "buff.ly",
+  "rb.gy",
+  "cutt.ly",
+  "is.gd",
+  "t.co",
+  "lnkd.in",
+  "geni.us",
+  "amzn.to",
+  "youtu.be",
+  "shorturl.at",
+  "rebrand.ly",
+  "t.ly",
+  "s.id",
+  "bl.ink",
+  "clck.ru",
+  "v.gd",
+]);
+
 function normalizeDomain(hostname: string): string {
   return hostname.toLowerCase().replace(/^www\./, "");
+}
+
+export function getRegistrableDomain(hostname: string): string {
+  const lower = hostname.toLowerCase();
+  return getDomain(lower) ?? normalizeDomain(lower);
+}
+
+export function isKnownShortenerHost(hostname: string): boolean {
+  const norm = normalizeDomain(hostname);
+  const root = getRegistrableDomain(hostname);
+  return KNOWN_URL_SHORTENERS.has(norm) || KNOWN_URL_SHORTENERS.has(root);
 }
 
 /**
@@ -121,23 +159,65 @@ export function detectParamStripping(
 
 export function detectRedirectChange(
   initialUrl: string,
-  finalUrl: string
-): { changed: boolean; reason: string | null } {
+  finalUrl: string,
+  previousFinalUrl?: string | null
+): {
+  changed: boolean;
+  reason: string | null;
+  isShortener: boolean;
+  shortenerLabel: string | null;
+} {
   let start: URL;
   let end: URL;
   try {
     start = new URL(initialUrl);
     end = new URL(finalUrl);
   } catch {
-    return { changed: false, reason: null };
+    return {
+      changed: false,
+      reason: null,
+      isShortener: false,
+      shortenerLabel: null,
+    };
   }
 
-  const startDomain = normalizeDomain(start.hostname);
-  const endDomain = normalizeDomain(end.hostname);
-  if (startDomain !== endDomain) {
+  const startRoot = getRegistrableDomain(start.hostname);
+  const endRoot = getRegistrableDomain(end.hostname);
+  const shortener = isKnownShortenerHost(start.hostname);
+  const shortenerLabel = shortener ? `Shortener → ${endRoot}` : null;
+
+  if (shortener) {
+    if (previousFinalUrl) {
+      try {
+        const prevRoot = getRegistrableDomain(
+          new URL(previousFinalUrl).hostname
+        );
+        if (prevRoot !== endRoot) {
+          return {
+            changed: true,
+            reason: `Shortener destination changed (${prevRoot} -> ${endRoot})`,
+            isShortener: true,
+            shortenerLabel,
+          };
+        }
+      } catch {
+        // ignore invalid previousFinalUrl
+      }
+    }
+    return {
+      changed: false,
+      reason: null,
+      isShortener: true,
+      shortenerLabel,
+    };
+  }
+
+  if (startRoot !== endRoot) {
     return {
       changed: true,
-      reason: `Redirected across domains (${startDomain} -> ${endDomain})`,
+      reason: `Redirected across domains (${startRoot} -> ${endRoot})`,
+      isShortener: false,
+      shortenerLabel: null,
     };
   }
 
@@ -147,10 +227,17 @@ export function detectRedirectChange(
     return {
       changed: true,
       reason: `Deep path (${startPath}) collapsed to homepage "/"`,
+      isShortener: false,
+      shortenerLabel: null,
     };
   }
 
-  return { changed: false, reason: null };
+  return {
+    changed: false,
+    reason: null,
+    isShortener: false,
+    shortenerLabel: null,
+  };
 }
 
 export function detectSoft404(html: string): string | null {
@@ -670,7 +757,11 @@ export async function checkSingleLink(
   }
 
   // Redirect domain change or deep-path collapse check
-  const redirectChange = detectRedirectChange(input.url, currentUrl);
+  const redirectChange = detectRedirectChange(
+    input.url,
+    currentUrl,
+    input.previousFinalUrl
+  );
   if (redirectChange.changed) {
     return {
       status: "redirect_changed",
@@ -682,6 +773,8 @@ export async function checkSingleLink(
       failStreak: 0,
       statusReason: redirectChange.reason,
       nextRecheckAt: null,
+      isShortener: redirectChange.isShortener,
+      shortenerLabel: redirectChange.shortenerLabel,
     };
   }
 
@@ -693,8 +786,10 @@ export async function checkSingleLink(
     originalParams,
     droppedParams,
     failStreak: 0,
-    statusReason: null,
+    statusReason: redirectChange.shortenerLabel,
     nextRecheckAt: null,
+    isShortener: redirectChange.isShortener,
+    shortenerLabel: redirectChange.shortenerLabel,
   };
 }
 

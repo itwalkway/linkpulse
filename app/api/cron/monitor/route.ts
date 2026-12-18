@@ -75,7 +75,7 @@ async function handleCronMonitor(request: NextRequest) {
   const { data: dueLinks, error: linkErr } = await supabase
     .from("tracked_links")
     .select(
-      "id, channel_id, normalized_url, link_category, status, fail_streak, last_checked_at, next_recheck_at"
+      "id, channel_id, normalized_url, link_category, status, fail_streak, final_url, last_checked_at, next_recheck_at"
     )
     .in("channel_id", channelIds)
     .eq("is_monitored", true)
@@ -103,6 +103,7 @@ async function handleCronMonitor(request: NextRequest) {
       url: l.normalized_url as string,
       linkCategory: l.link_category as LinkCategory,
       previousFailStreak: Number(l.fail_streak ?? 0),
+      previousFinalUrl: (l.final_url as string | null) ?? null,
     })),
     { concurrency: 5, perDomainDelayMs: 200, timeoutMs: 8000 }
   );

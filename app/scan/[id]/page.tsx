@@ -10,6 +10,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { verifyTokenHash } from "@/src/lib/security/tokens";
+import { deduplicateVideoOccurrences } from "@/src/lib/scanner/dedup";
 import { getSupabaseAdmin } from "@/src/lib/supabase/admin";
 import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
 
@@ -192,22 +193,28 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
     (l) => l.status === "needs_manual_check"
   ).length;
 
-  const issueLinks = links
+  const issueLinksWithStats = links
     .filter((l) => l.status in STATUS_BADGES)
+    .map((l) => {
+      const stats = deduplicateVideoOccurrences(
+        l.video_links
+          .filter((vl) => vl.videos !== null)
+          .map((vl) => ({
+            videoId: vl.videos!.youtube_video_id,
+            youtubeVideoId: vl.videos!.youtube_video_id,
+            videoTitle: vl.videos!.title || vl.videos!.youtube_video_id,
+            viewCount: Number(vl.videos!.view_count ?? 0),
+            lineNumber: vl.line_number,
+            lineSnippet: vl.line_snippet,
+          }))
+      );
+      return { link: l, stats };
+    })
     .sort((a, b) => {
-      const aIsManual = a.status === "needs_manual_check" ? 1 : 0;
-      const bIsManual = b.status === "needs_manual_check" ? 1 : 0;
+      const aIsManual = a.link.status === "needs_manual_check" ? 1 : 0;
+      const bIsManual = b.link.status === "needs_manual_check" ? 1 : 0;
       if (aIsManual !== bIsManual) return aIsManual - bIsManual;
-
-      const viewsA = a.video_links.reduce(
-        (sum, vl) => sum + (vl.videos?.view_count ?? 0),
-        0
-      );
-      const viewsB = b.video_links.reduce(
-        (sum, vl) => sum + (vl.videos?.view_count ?? 0),
-        0
-      );
-      return viewsB - viewsA;
+      return b.stats.combinedViews - a.stats.combinedViews;
     });
 
   const pendingCount = links.filter(
@@ -255,9 +262,10 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
             <div className="mt-1 text-xl font-semibold text-zinc-950 dark:text-zinc-50">
               {job.links_found}
             </div>
-            <div className="mt-0.5 text-[11px] text-zinc-500">
-              {monitoredLinksCount} monitored · {unmonitoredCount}{" "}
-              social/unmonitored skipped
+            <div className="mt-1.5 inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] font-medium leading-relaxed text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              <span>{monitoredLinksCount} monitored</span>
+              <span aria-hidden="true">·</span>
+              <span>{unmonitoredCount} skipped</span>
             </div>
           </div>
           <div>
@@ -300,7 +308,7 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
           </span>
         </div>
 
-        {issueLinks.length === 0 ? (
+        {issueLinksWithStats.length === 0 ? (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-8 text-center dark:border-emerald-900 dark:bg-emerald-950/30">
             <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
             <h3 className="mt-3 font-semibold text-zinc-950 dark:text-zinc-50">
@@ -313,13 +321,8 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
           </div>
         ) : (
           <div className="space-y-4">
-            {issueLinks.map((link) => {
+            {issueLinksWithStats.map(({ link, stats }) => {
               const badge = STATUS_BADGES[link.status]!;
-              const affectedVideos = link.video_links.filter((vl) => vl.videos);
-              const totalViews = affectedVideos.reduce(
-                (sum, vl) => sum + (vl.videos?.view_count ?? 0),
-                0
-              );
 
               return (
                 <div
@@ -327,7 +330,7 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
                   className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.classes}`}
@@ -336,20 +339,25 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
                           {badge.label}
                         </span>
                         <span className="text-xs font-medium text-zinc-500">
-                          1 link → {affectedVideos.length}{" "}
-                          {affectedVideos.length === 1 ? "video" : "videos"} ·{" "}
-                          {totalViews.toLocaleString()} combined views
+                          {stats.uniqueVideoCount}{" "}
+                          {stats.uniqueVideoCount === 1 ? "video" : "videos"}
+                          {stats.totalMentions > stats.uniqueVideoCount
+                            ? ` (${stats.totalMentions} mentions)`
+                            : ""}{" "}
+                          · {stats.combinedViews.toLocaleString()} views
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5 break-all font-mono text-sm text-zinc-950 dark:text-zinc-50">
-                        <Link2 className="h-4 w-4 shrink-0 text-zinc-400" />
-                        <span>{link.normalized_url}</span>
+                      <div className="flex min-w-0 items-start gap-1.5 font-mono text-sm text-zinc-950 dark:text-zinc-50">
+                        <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                        <span className="min-w-0 break-all [overflow-wrap:anywhere]">
+                          {link.normalized_url}
+                        </span>
                       </div>
 
                       {link.final_url &&
                       link.final_url !== link.normalized_url ? (
-                        <p className="break-all font-mono text-xs text-zinc-500">
+                        <p className="break-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-500">
                           Final URL: {link.final_url}
                         </p>
                       ) : null}
@@ -364,33 +372,39 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
 
                   {/* Affected videos list */}
                   <div className="mt-4 divide-y divide-zinc-100 rounded-lg border border-zinc-100 bg-zinc-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950/50">
-                    {affectedVideos.map((vl, idx) => {
-                      const video = vl.videos!;
-                      const studioUrl = `https://studio.youtube.com/video/${video.youtube_video_id}/edit`;
+                    {stats.uniqueVideos.map((video) => {
+                      const studioUrl = `https://studio.youtube.com/video/${video.youtubeVideoId}/edit`;
                       return (
                         <div
-                          key={`${video.youtube_video_id}-${vl.line_number}-${idx}`}
+                          key={video.youtubeVideoId}
                           className="flex flex-col justify-between gap-3 p-3 sm:flex-row sm:items-center"
                         >
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
                               <span className="truncate">
-                                {video.title || video.youtube_video_id}
+                                {video.videoTitle}
                               </span>
                               <span className="shrink-0 text-xs font-normal text-zinc-500">
-                                {video.view_count.toLocaleString()} views
+                                {video.viewCount.toLocaleString()} views
                               </span>
                             </div>
-                            <p className="truncate font-mono text-xs text-zinc-500">
-                              Line {vl.line_number}: {vl.line_snippet}
-                            </p>
+                            <div className="space-y-0.5">
+                              {video.mentions.map((m, idx) => (
+                                <p
+                                  key={`${video.youtubeVideoId}-${m.lineNumber}-${idx}`}
+                                  className="break-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-500"
+                                >
+                                  Line {m.lineNumber}: {m.lineSnippet}
+                                </p>
+                              ))}
+                            </div>
                           </div>
 
                           <a
                             href={studioUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 sm:self-center dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                           >
                             Edit in YouTube Studio
                             <ExternalLink className="h-3.5 w-3.5" />
