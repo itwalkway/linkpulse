@@ -1,3 +1,5 @@
+import { parse as parseTld } from "tldts";
+
 export type LinkCategory =
   | "affiliate_tool"
   | "discord"
@@ -290,29 +292,23 @@ export function extractLinksFromDescription(
           }
         }
 
-        // Skip bare filename-like matches without scheme (e.g. "v1.0", "index.ts")
+        // Skip bare filename-like or prose-join matches without scheme (e.g. "Spark.This", "v1.0", "index.ts")
         const hasExplicitScheme =
           /^https?:\/\//i.test(cleaned) || MALFORMED_SCHEME_REGEX.test(cleaned);
-        if (!hasExplicitScheme) {
-          const tld = cleaned.split("/")[0]?.split(".").pop()?.toLowerCase();
-          const commonCodeExts = new Set([
-            "ts",
-            "tsx",
-            "js",
-            "jsx",
-            "py",
-            "go",
-            "rs",
-            "md",
-            "json",
-            "css",
-            "html",
-            "png",
-            "jpg",
-            "mp4",
-            "zip",
-          ]);
-          if (!tld || /^\d+$/.test(tld) || commonCodeExts.has(tld)) {
+        if (!hasExplicitScheme && !/^www\./i.test(cleaned)) {
+          // Reject capitalized sentence joins like "Spark.This" when there is no path, port, or query
+          if (
+            !cleaned.includes("/") &&
+            !cleaned.includes(":") &&
+            !cleaned.includes("?") &&
+            /^[A-Z][a-zA-Z0-9]*\.[A-Z][a-zA-Z0-9]*$/.test(cleaned)
+          ) {
+            continue;
+          }
+
+          const hostPart = cleaned.split("/")[0]?.split("?")[0]?.split(":")[0] ?? "";
+          const tldInfo = parseTld(hostPart);
+          if (!tldInfo.isIcann) {
             continue;
           }
         }

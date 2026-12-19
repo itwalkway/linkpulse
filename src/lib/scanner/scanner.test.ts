@@ -44,6 +44,19 @@ describe("extractor", () => {
     assert.equal(links[1]!.hasFormatTypo, true);
   });
 
+  it("does not extract bare prose dot-joins like 'Gemini Spark.This is easy'", () => {
+    const desc = [
+      "Using Gemini Spark.This is easy to follow.",
+      "Real bare domain: notion.so/templates",
+      "Real www domain: www.hostinger.com/deal",
+    ].join("\n");
+
+    const links = extractLinksFromDescription(desc);
+    assert.equal(links.length, 2);
+    assert.equal(links[0]!.normalizedUrl, "https://notion.so/templates");
+    assert.equal(links[1]!.normalizedUrl, "https://hostinger.com/deal");
+  });
+
   it("categorizes social links as unmonitored and affiliate/special links as monitored", () => {
     const desc = [
       "Twitter: https://x.com/creator",
@@ -286,6 +299,90 @@ describe("affiliate param stripping & checker heuristics", () => {
     assert.equal(stats.combinedViews, 51459);
     assert.equal(stats.combinedVelocity30d, 1200);
     assert.equal(stats.uniqueVideos[0]!.mentions.length, 2);
+  });
+
+  it("falls back from HEAD 404 to GET and marks healthy on 200/302", async () => {
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (init?.method === "HEAD") {
+        return new Response(null, { status: 404 });
+      }
+      if (url === "https://manychat.partnerlinks.io/2d91p9e4j21h") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://manychat.com/?utm_source=partner" },
+        });
+      }
+      return new Response("<html><body>Manychat</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      {
+        url: "https://manychat.partnerlinks.io/2d91p9e4j21h",
+        linkCategory: "affiliate_tool",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "healthy");
+    assert.equal(res.finalUrl, "https://manychat.com/?utm_source=partner");
+  });
+
+  it("treats official affiliate tracking hops (hostinger -> hostg.xyz aff_c) as healthy baseline", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://hostinger.com/santrelmedia10") {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location:
+              "https://www.hostg.xyz/aff_c?offer_id=382&aff_id=52369&url_id=4368",
+          },
+        });
+      }
+      return new Response("<html><body>Hostinger Deal</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      {
+        url: "https://hostinger.com/santrelmedia10",
+        linkCategory: "affiliate_tool",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "healthy");
+    assert.equal(
+      res.finalUrl,
+      "https://www.hostg.xyz/aff_c?offer_id=382&aff_id=52369&url_id=4368"
+    );
+  });
+
+  it("preserves underlying error.cause code in statusReason instead of generic fetch failed", async () => {
+    const causeErr = Object.assign(new Error("read ECONNRESET"), {
+      code: "ECONNRESET",
+    });
+    const fetchErr = new TypeError("fetch failed", { cause: causeErr });
+    const mockFetch: typeof fetch = async () => {
+      throw fetchErr;
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      {
+        url: "https://santrelmedia.com/some-link",
+        linkCategory: "resource",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "needs_manual_check");
+    assert.match(res.statusReason ?? "", /ECONNRESET/);
   });
 
   it("implements 2-stage retry (suspect_fail -> confirmed_broken) on 404", async () => {

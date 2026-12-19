@@ -183,6 +183,67 @@ const CAMPAIGN_PARAM_KEYS = new Set([
   "tag",
 ]);
 
+const AFFILIATE_ROUTER_DOMAINS = new Set([
+  "partnerlinks.io",
+  "impact.com",
+  "sjv.io",
+  "pxf.io",
+  "pntrs.com",
+  "awin1.com",
+  "shareasale.com",
+  "grsm.io",
+  "go2cloud.org",
+]);
+
+const AFFILIATE_TRACKING_DOMAINS = new Set([
+  "hostg.xyz",
+  "cj.com",
+  "anrdoezrs.net",
+  "tkqlhce.com",
+  "dpbolvw.net",
+  "jdoqocy.com",
+  "clickbank.net",
+  "digistore24.com",
+  ...AFFILIATE_ROUTER_DOMAINS,
+]);
+
+const AFFILIATE_TRACKING_PARAMS = [
+  "aff_id",
+  "offer_id",
+  "url_id",
+  "click_id",
+] as const;
+
+const HEAD_FALLBACK_STATUSES = new Set([400, 403, 404, 405, 406, 500, 501]);
+
+const BROWSER_GET_HEADERS = {
+  "User-Agent": BROWSER_USER_AGENT,
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.9",
+  "Upgrade-Insecure-Requests": "1",
+};
+
+function isAffiliateRouterHost(hostname: string): boolean {
+  const root = getRegistrableDomain(hostname);
+  const norm = normalizeDomain(hostname);
+  return AFFILIATE_ROUTER_DOMAINS.has(root) || AFFILIATE_ROUTER_DOMAINS.has(norm);
+}
+
+function isOfficialAffiliateTrackingHop(url: URL): boolean {
+  const root = getRegistrableDomain(url.hostname);
+  const norm = normalizeDomain(url.hostname);
+  if (
+    AFFILIATE_TRACKING_DOMAINS.has(root) ||
+    AFFILIATE_TRACKING_DOMAINS.has(norm)
+  ) {
+    return true;
+  }
+  const keys = new Set(
+    Array.from(url.searchParams.keys()).map((k) => k.toLowerCase())
+  );
+  return AFFILIATE_TRACKING_PARAMS.some((p) => keys.has(p));
+}
+
 function isBrandedRedirectSubdomain(hostname: string, rootDomain: string): boolean {
   const lower = hostname.toLowerCase();
   if (lower === rootDomain || !lower.endsWith(`.${rootDomain}`)) return false;
@@ -233,7 +294,8 @@ export function detectRedirectChange(
   const shortener = isKnownShortenerHost(start.hostname);
   const shortenerLabel = shortener ? `Shortener → ${endRoot}` : null;
 
-  if (shortener) {
+  const routerStart = isAffiliateRouterHost(start.hostname);
+  if (shortener || routerStart || isOfficialAffiliateTrackingHop(end)) {
     if (previousFinalUrl) {
       try {
         const prevRoot = getRegistrableDomain(
@@ -242,8 +304,8 @@ export function detectRedirectChange(
         if (prevRoot !== endRoot) {
           return {
             changed: true,
-            reason: `Shortener destination changed (${prevRoot} -> ${endRoot})`,
-            isShortener: true,
+            reason: `${shortener ? "Shortener" : "Affiliate"} destination changed (${prevRoot} -> ${endRoot})`,
+            isShortener: shortener,
             shortenerLabel,
           };
         }
@@ -254,7 +316,7 @@ export function detectRedirectChange(
     return {
       changed: false,
       reason: null,
-      isShortener: true,
+      isShortener: shortener,
       shortenerLabel,
     };
   }
@@ -386,12 +448,47 @@ async function readUpToBytes(
   );
 }
 
+export function formatNetworkError(err: unknown): {
+  code: string | null;
+  reason: string;
+} {
+  if (!(err instanceof Error)) {
+    return { code: null, reason: "Network request failed" };
+  }
+
+  let cur: unknown = err;
+  let code: string | null = null;
+  const messages: string[] = [];
+
+  for (let depth = 0; depth < 3 && cur && typeof cur === "object"; depth++) {
+    const obj = cur as { code?: unknown; message?: unknown; cause?: unknown };
+    if (!code && typeof obj.code === "string" && obj.code.trim()) {
+      code = obj.code.trim();
+    }
+    if (typeof obj.message === "string" && obj.message.trim()) {
+      messages.push(obj.message.trim());
+    }
+    cur = obj.cause;
+  }
+
+  const detail =
+    messages.find((m) => m.toLowerCase() !== "fetch failed") ??
+    messages[0] ??
+    "Request failed";
+
+  if (code) {
+    return { code, reason: `Network error (${code}): ${detail}` };
+  }
+  return { code: null, reason: `Network error: ${detail}` };
+}
+
 function isNxdomainError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
-  const msg = err.message.toLowerCase();
-  const code = (err as { code?: string }).code?.toUpperCase();
+  const { code, reason } = formatNetworkError(err);
+  const upperCode = code?.toUpperCase();
+  const msg = reason.toLowerCase();
   return (
-    code === "ENOTFOUND" ||
+    upperCode === "ENOTFOUND" ||
     msg.includes("enotfound") ||
     msg.includes("dns resolution failed")
   );
@@ -462,7 +559,7 @@ export async function checkSingleLink(
   options?: CheckBatchOptions
 ): Promise<LinkCheckResult> {
   const maxHops = options?.maxHops ?? 7;
-  const timeoutMs = options?.timeoutMs ?? 8_000;
+  const timeoutMs = options?.timeoutMs ?? 12_000;
   const fetchImpl = options?.fetchImpl ?? fetch;
   const previousFailStreak = input.previousFailStreak ?? 0;
 
@@ -518,23 +615,35 @@ export async function checkSingleLink(
     let res: Response;
     try {
       finalMethod = "HEAD";
-      res = await fetchImpl(currentUrl, {
-        method: "HEAD",
-        redirect: "manual",
-        headers: { "User-Agent": BROWSER_USER_AGENT },
-        signal: AbortSignal.timeout(timeoutMs),
-        cache: "no-store",
-      });
-
-      if ([403, 405, 501].includes(res.status)) {
+      try {
+        res = await fetchImpl(currentUrl, {
+          method: "HEAD",
+          redirect: "manual",
+          headers: { "User-Agent": BROWSER_USER_AGENT },
+          signal: AbortSignal.timeout(timeoutMs),
+          cache: "no-store",
+        });
+      } catch (headErr) {
+        if (isNxdomainError(headErr)) {
+          throw headErr;
+        }
+        // Fallback to GET if HEAD fails with a network/connection error
         finalMethod = "GET";
         res = await fetchImpl(currentUrl, {
           method: "GET",
           redirect: "manual",
-          headers: {
-            "User-Agent": BROWSER_USER_AGENT,
-            Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
-          },
+          headers: BROWSER_GET_HEADERS,
+          signal: AbortSignal.timeout(timeoutMs),
+          cache: "no-store",
+        });
+      }
+
+      if (HEAD_FALLBACK_STATUSES.has(res.status)) {
+        finalMethod = "GET";
+        res = await fetchImpl(currentUrl, {
+          method: "GET",
+          redirect: "manual",
+          headers: BROWSER_GET_HEADERS,
           signal: AbortSignal.timeout(timeoutMs),
           cache: "no-store",
         });
@@ -550,6 +659,7 @@ export async function checkSingleLink(
           "DNS NXDOMAIN — domain could not be resolved"
         );
       }
+      const { reason } = formatNetworkError(err);
       return {
         status: "needs_manual_check",
         httpStatus: null,
@@ -558,8 +668,7 @@ export async function checkSingleLink(
         originalParams: [],
         droppedParams: [],
         failStreak: 0,
-        statusReason:
-          err instanceof Error ? `Network timeout/error: ${err.message}` : "Request failed",
+        statusReason: reason,
         nextRecheckAt: null,
       };
     }
@@ -622,6 +731,49 @@ export async function checkSingleLink(
     input.url,
     currentUrl
   );
+
+  // Affiliate-network routers often reject automated server requests without a dead-campaign page
+  let currentHost = "";
+  try {
+    currentHost = new URL(currentUrl).hostname;
+  } catch {
+    currentHost = "";
+  }
+  const isRouterHost = currentHost ? isAffiliateRouterHost(currentHost) : false;
+
+  if (
+    isRouterHost &&
+    [400, 403, 404, 405, 406, 429, 500, 503].includes(httpStatus)
+  ) {
+    const bodyText = await readUpToBytes(finalResponse, MAX_HTML_BYTES).catch(
+      () => ""
+    );
+    const soft404Cue = detectSoft404(bodyText);
+    if (soft404Cue) {
+      return {
+        status: "soft_404",
+        httpStatus,
+        finalUrl: currentUrl,
+        redirectChain,
+        originalParams,
+        droppedParams,
+        failStreak: 0,
+        statusReason: soft404Cue,
+        nextRecheckAt: null,
+      };
+    }
+    return {
+      status: "needs_manual_check",
+      httpStatus,
+      finalUrl: currentUrl,
+      redirectChain,
+      originalParams,
+      droppedParams,
+      failStreak: 0,
+      statusReason: `Affiliate router (${getRegistrableDomain(currentHost)}) returned HTTP ${httpStatus} — verify manually`,
+      nextRecheckAt: null,
+    };
+  }
 
   // Hard 404/410 -> 2-stage retry
   if (httpStatus === 404 || httpStatus === 410) {
@@ -729,10 +881,7 @@ export async function checkSingleLink(
           htmlResponse = await fetchImpl(currentUrl, {
             method: "GET",
             redirect: "manual",
-            headers: {
-              "User-Agent": BROWSER_USER_AGENT,
-              Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
-            },
+            headers: BROWSER_GET_HEADERS,
             signal: AbortSignal.timeout(timeoutMs),
             cache: "no-store",
           });
@@ -877,18 +1026,33 @@ export async function checkSingleLink(
 }
 
 /**
- * Check a batch of links with bounded concurrency and per-domain politeness delay.
+ * Check a batch of links with bounded global concurrency, per-domain serialization
+ * (concurrency 1 per host), politeness delay, and a per-domain circuit breaker.
  */
 export async function checkLinksBatch(
   inputs: LinkCheckInput[],
   options?: CheckBatchOptions
 ): Promise<LinkCheckResult[]> {
   const concurrency = Math.max(1, options?.concurrency ?? 5);
-  const perDomainDelayMs = options?.perDomainDelayMs ?? 250;
+  const perDomainDelayMs = options?.perDomainDelayMs ?? 700;
   const results: LinkCheckResult[] = new Array(inputs.length);
+
+  const domainQueue = new Map<string, Promise<void>>();
   const lastDomainHit = new Map<string, number>();
+  const domainNetworkFailCount = new Map<string, number>();
+  const domainCircuitOpenReason = new Map<string, string>();
 
   let nextIndex = 0;
+
+  async function runSerializedForDomain(
+    domain: string,
+    fn: () => Promise<void>
+  ): Promise<void> {
+    const prev = domainQueue.get(domain) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    domainQueue.set(domain, next);
+    await next;
+  }
 
   async function worker() {
     while (true) {
@@ -903,16 +1067,53 @@ export async function checkLinksBatch(
         domain = "unknown";
       }
 
-      if (perDomainDelayMs > 0) {
-        const last = lastDomainHit.get(domain) ?? 0;
-        const elapsed = Date.now() - last;
-        if (elapsed < perDomainDelayMs) {
-          await new Promise((r) => setTimeout(r, perDomainDelayMs - elapsed));
+      await runSerializedForDomain(domain, async () => {
+        const openReason = domainCircuitOpenReason.get(domain);
+        if (openReason) {
+          results[idx] = {
+            status: "needs_manual_check",
+            httpStatus: null,
+            finalUrl: item.url,
+            redirectChain: [],
+            originalParams: [],
+            droppedParams: [],
+            failStreak: 0,
+            statusReason: openReason,
+            nextRecheckAt: null,
+          };
+          return;
         }
-        lastDomainHit.set(domain, Date.now());
-      }
 
-      results[idx] = await checkSingleLink(item, options);
+        if (perDomainDelayMs > 0) {
+          const last = lastDomainHit.get(domain) ?? 0;
+          const elapsed = Date.now() - last;
+          if (elapsed < perDomainDelayMs) {
+            await new Promise((r) => setTimeout(r, perDomainDelayMs - elapsed));
+          }
+          lastDomainHit.set(domain, Date.now());
+        }
+
+        const res = await checkSingleLink(item, options);
+        results[idx] = res;
+
+        const isNetworkError =
+          res.status === "needs_manual_check" &&
+          res.httpStatus === null &&
+          (res.statusReason?.startsWith("Network error") ?? false);
+
+        if (isNetworkError) {
+          const count = (domainNetworkFailCount.get(domain) ?? 0) + 1;
+          domainNetworkFailCount.set(domain, count);
+          if (count >= 2) {
+            domainCircuitOpenReason.set(
+              domain,
+              `Skipped remaining checks on ${domain} after repeated connection failures (${res.statusReason})`
+            );
+          }
+        } else {
+          domainNetworkFailCount.set(domain, 0);
+        }
+      });
     }
   }
 

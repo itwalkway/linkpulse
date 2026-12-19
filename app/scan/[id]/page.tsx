@@ -6,10 +6,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
-  ExternalLink,
   Link2,
   ShieldAlert,
 } from "lucide-react";
+import { ScanVideoList } from "@/src/components/scan-video-list";
+import { getRegistrableDomain } from "@/src/lib/scanner/checker";
 import { verifyTokenHash } from "@/src/lib/security/tokens";
 import { deduplicateVideoOccurrences } from "@/src/lib/scanner/dedup";
 import { getSupabaseAdmin } from "@/src/lib/supabase/admin";
@@ -84,6 +85,16 @@ const CATEGORY_LABELS: Record<string, string> = {
   resource: "Resource",
   social: "Social Profile",
   other: "Other",
+};
+
+const SEVERITY_RANK: Record<string, number> = {
+  confirmed_broken: 0,
+  suspect_fail: 0,
+  soft_404: 0,
+  param_dropped: 1,
+  special_rot: 1,
+  redirect_changed: 2,
+  format_typo: 3,
 };
 
 function getSkippedReason(link: TrackedLinkRow): string {
@@ -230,15 +241,35 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
     (l) => l.status === "needs_manual_check"
   ).length;
 
-  const issueLinksWithStats = links
-    .filter((l) => l.status in STATUS_BADGES)
+  const actionableIssuesWithStats = links
+    .filter((l) => l.status in STATUS_BADGES && l.status !== "needs_manual_check")
     .map((l) => ({ link: l, stats: buildLinkStats(l) }))
     .sort((a, b) => {
-      const aIsManual = a.link.status === "needs_manual_check" ? 1 : 0;
-      const bIsManual = b.link.status === "needs_manual_check" ? 1 : 0;
-      if (aIsManual !== bIsManual) return aIsManual - bIsManual;
+      const rankA = SEVERITY_RANK[a.link.status] ?? 9;
+      const rankB = SEVERITY_RANK[b.link.status] ?? 9;
+      if (rankA !== rankB) return rankA - rankB;
       return b.stats.combinedViews - a.stats.combinedViews;
     });
+
+  const manualCheckLinksWithStats = links
+    .filter((l) => l.status === "needs_manual_check")
+    .map((l) => ({ link: l, stats: buildLinkStats(l) }))
+    .sort((a, b) => b.stats.combinedViews - a.stats.combinedViews);
+
+  // Group Needs Manual Check entries by registrable root domain
+  const manualGroupsMap = new Map<
+    string,
+    Array<{ link: TrackedLinkRow; stats: ReturnType<typeof buildLinkStats> }>
+  >();
+  for (const item of manualCheckLinksWithStats) {
+    const root = getRegistrableDomain(item.link.vendor_domain);
+    const group = manualGroupsMap.get(root) ?? [];
+    group.push(item);
+    manualGroupsMap.set(root, group);
+  }
+  const manualGroups = Array.from(manualGroupsMap.entries()).sort(
+    (a, b) => b[1].length - a[1].length
+  );
 
   const healthyLinksWithStats = links
     .filter((l) => l.is_monitored && l.status === "healthy")
@@ -336,14 +367,14 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
           <h2 className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
             Priority Fix Queue (Grouped by Link)
           </h2>
-          {actionableIssueCount > 0 || manualCheckCount > 0 ? (
+          {actionableIssueCount > 0 ? (
             <span className="text-xs text-zinc-500">
-              Sorted by combined affected views
+              Sorted by severity &amp; combined views
             </span>
           ) : null}
         </div>
 
-        {issueLinksWithStats.length === 0 ? (
+        {actionableIssuesWithStats.length === 0 ? (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-8 text-center dark:border-emerald-900 dark:bg-emerald-950/30">
             <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" />
             <h3 className="mt-3 font-semibold text-zinc-950 dark:text-zinc-50">
@@ -356,7 +387,7 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
           </div>
         ) : (
           <div className="space-y-4">
-            {issueLinksWithStats.map(({ link, stats }) => {
+            {actionableIssuesWithStats.map(({ link, stats }) => {
               const badge = STATUS_BADGES[link.status]!;
 
               return (
@@ -405,55 +436,74 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
                     </div>
                   </div>
 
-                  {/* Affected videos list */}
-                  <div className="mt-4 divide-y divide-zinc-100 rounded-lg border border-zinc-100 bg-zinc-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950/50">
-                    {stats.uniqueVideos.map((video) => {
-                      const studioUrl = `https://studio.youtube.com/video/${video.youtubeVideoId}/edit`;
-                      return (
-                        <div
-                          key={video.youtubeVideoId}
-                          className="flex flex-col justify-between gap-3 p-3 sm:flex-row sm:items-center"
-                        >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex items-center gap-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                              <span className="truncate">
-                                {video.videoTitle}
-                              </span>
-                              <span className="shrink-0 text-xs font-normal text-zinc-500">
-                                {video.viewCount.toLocaleString()} views
-                              </span>
-                            </div>
-                            <div className="space-y-0.5">
-                              {video.mentions.map((m, idx) => (
-                                <p
-                                  key={`${video.youtubeVideoId}-${m.lineNumber}-${idx}`}
-                                  className="break-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-500"
-                                >
-                                  Line {m.lineNumber}: {m.lineSnippet}
-                                </p>
-                              ))}
-                            </div>
-                          </div>
-
-                          <a
-                            href={studioUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 sm:self-center dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                          >
-                            Edit in YouTube Studio
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <ScanVideoList videos={stats.uniqueVideos} />
                 </div>
               );
             })}
           </div>
         )}
       </section>
+
+      {/* Collapsible Needs Manual Check (grouped by root domain) */}
+      {manualCheckLinksWithStats.length > 0 ? (
+        <section className="mt-6">
+          <details className="group rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+              <span className="flex items-center gap-2">
+                <ChevronRight className="h-4 w-4 text-zinc-400 transition-transform group-open:rotate-90" />
+                Needs Manual Check ({manualCheckLinksWithStats.length})
+              </span>
+              <span className="text-xs font-normal text-zinc-500">
+                Anti-bot / network protected · {manualGroups.length}{" "}
+                {manualGroups.length === 1 ? "domain" : "domains"}
+              </span>
+            </summary>
+
+            <div className="divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800 dark:border-zinc-800">
+              {manualGroups.map(([rootDomain, groupItems]) => (
+                <details key={rootDomain} className="group/domain">
+                  <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+                    <span className="flex items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100">
+                      <ChevronRight className="h-3.5 w-3.5 text-zinc-400 transition-transform group-open/domain:rotate-90" />
+                      <span className="font-mono">{rootDomain}</span>
+                      <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-xs font-normal text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                        {groupItems.length}{" "}
+                        {groupItems.length === 1 ? "link" : "links"}
+                      </span>
+                    </span>
+                    <span className="text-xs text-zinc-500">
+                      {groupItems[0]?.link.status_reason ?? "Verify manually"}
+                    </span>
+                  </summary>
+
+                  <div className="divide-y divide-zinc-100 border-t border-zinc-100 bg-zinc-50/50 px-5 py-2 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950/40">
+                    {groupItems.map(({ link, stats }) => (
+                      <div key={link.id} className="py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="min-w-0 break-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-900 dark:text-zinc-100">
+                            {link.normalized_url}
+                          </span>
+                          <span className="shrink-0 text-xs text-zinc-500">
+                            {stats.uniqueVideoCount}{" "}
+                            {stats.uniqueVideoCount === 1 ? "video" : "videos"}{" "}
+                            · {stats.combinedViews.toLocaleString()} views
+                          </span>
+                        </div>
+                        {link.status_reason ? (
+                          <p className="mt-1 text-xs text-zinc-500">
+                            {link.status_reason}
+                          </p>
+                        ) : null}
+                        <ScanVideoList videos={stats.uniqueVideos} />
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ))}
+            </div>
+          </details>
+        </section>
+      ) : null}
 
       {/* Proof-of-Work Collapsible Sections */}
       <section className="mt-8 space-y-3">

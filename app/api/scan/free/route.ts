@@ -352,9 +352,9 @@ export async function POST(request: NextRequest) {
         typoReason: l.typoReason,
       })),
       {
-        concurrency: 6,
-        perDomainDelayMs: 150,
-        timeoutMs: 6000,
+        concurrency: 5,
+        perDomainDelayMs: 650,
+        timeoutMs: 12_000,
       }
     );
   }

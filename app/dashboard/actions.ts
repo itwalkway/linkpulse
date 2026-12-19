@@ -287,7 +287,7 @@ export async function syncChannelNowAction(
         previousFailStreak: Number(l.fail_streak ?? 0),
         previousFinalUrl: (l.final_url as string | null) ?? null,
       })),
-      { concurrency: 6, perDomainDelayMs: 150, timeoutMs: 6000 }
+      { concurrency: 5, perDomainDelayMs: 650, timeoutMs: 12_000 }
     );
 
     const checkedAt = new Date().toISOString();
