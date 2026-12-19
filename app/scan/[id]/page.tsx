@@ -466,7 +466,7 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
                     <span className="flex items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100">
                       <ChevronRight className="h-3.5 w-3.5 text-zinc-400 transition-transform group-open/domain:rotate-90" />
                       <span className="font-mono">{rootDomain}</span>
-                      <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-xs font-normal text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                      <span className="shrink-0 whitespace-nowrap rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-xs font-normal text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
                         {groupItems.length}{" "}
                         {groupItems.length === 1 ? "link" : "links"}
                       </span>

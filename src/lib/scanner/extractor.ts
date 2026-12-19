@@ -49,6 +49,7 @@ const AFFILIATE_PARAM_KEYS = new Set([
   "via",
   "aff",
   "fp_ref",
+  "fpr",
   "tag",
   "partner",
   "utm_source",

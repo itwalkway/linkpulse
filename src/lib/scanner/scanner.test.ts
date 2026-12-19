@@ -88,12 +88,24 @@ describe("extractor", () => {
 });
 
 describe("affiliate param stripping & checker heuristics", () => {
-  it("detects dropped affiliate parameters", () => {
+  it("detects dropped affiliate parameters including fpr", () => {
     const res = detectParamStripping(
       "https://saas.com/pricing?via=tech&utm_source=youtube",
       "https://saas.com/pricing"
     );
     assert.deepEqual(res.droppedParams, ["via", "utm_source"]);
+
+    const fprLinks = extractLinksFromDescription(
+      "Try Higgsfield: https://higgsfield.ai/?fpr=creator99"
+    );
+    assert.equal(fprLinks[0]?.linkCategory, "affiliate_tool");
+    assert.deepEqual(fprLinks[0]?.originalParams, ["fpr"]);
+
+    const fprRes = detectParamStripping(
+      "https://higgsfield.ai/?fpr=creator99",
+      "https://higgsfield.ai/"
+    );
+    assert.deepEqual(fprRes.droppedParams, ["fpr"]);
   });
 
   it("preserves affiliate parameters when still present", () => {

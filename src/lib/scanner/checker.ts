@@ -1,3 +1,5 @@
+import http from "node:http";
+import https from "node:https";
 import { getDomain } from "tldts";
 import type { LinkCategory } from "./extractor";
 import { SsrfBlockedError, validateUrlForFetch, type DnsLookupFn } from "./ssrf";
@@ -56,6 +58,7 @@ const TRACKED_AFFILIATE_PARAMS = [
   "via",
   "aff",
   "fp_ref",
+  "fpr",
   "tag",
   "utm_source",
 ] as const;
@@ -180,6 +183,7 @@ const CAMPAIGN_PARAM_KEYS = new Set([
   "via",
   "aff",
   "fp_ref",
+  "fpr",
   "tag",
 ]);
 
@@ -482,6 +486,91 @@ export function formatNetworkError(err: unknown): {
   return { code: null, reason: `Network error: ${detail}` };
 }
 
+export function isHttp2StreamError(err: unknown): boolean {
+  const { code, reason } = formatNetworkError(err);
+  const upperCode = code?.toUpperCase() ?? "";
+  const msg = reason.toLowerCase();
+  return (
+    upperCode === "ERR_HTTP2_STREAM_ERROR" ||
+    upperCode === "NGHTTP2_PROTOCOL_ERROR" ||
+    msg.includes("err_http2_stream_error") ||
+    msg.includes("nghttp2_protocol_error") ||
+    msg.includes("http/2")
+  );
+}
+
+function fetchViaHttp1(
+  targetUrl: string,
+  method: "HEAD" | "GET",
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const transport = parsed.protocol === "https:" ? https : http;
+
+    const req = transport.request(
+      parsed,
+      {
+        method,
+        headers,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+
+        res.on("data", (chunk: Buffer) => {
+          if (method === "HEAD") return;
+          if (totalBytes < MAX_HTML_BYTES) {
+            const remaining = MAX_HTML_BYTES - totalBytes;
+            chunks.push(
+              chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk
+            );
+            totalBytes += chunk.byteLength;
+            if (totalBytes >= MAX_HTML_BYTES) {
+              res.destroy();
+            }
+          }
+        });
+
+        const finalize = () => {
+          const responseHeaders = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (typeof v === "string") {
+              responseHeaders.set(k, v);
+            } else if (Array.isArray(v)) {
+              responseHeaders.set(k, v.join(", "));
+            }
+          }
+          const body =
+            method === "HEAD" ? null : Buffer.concat(chunks);
+          resolve(
+            new Response(body, {
+              status: res.statusCode ?? 200,
+              headers: responseHeaders,
+            })
+          );
+        };
+
+        res.on("end", finalize);
+        res.on("close", finalize);
+        res.on("error", reject);
+      }
+    );
+
+    req.on("timeout", () => {
+      req.destroy(
+        Object.assign(new Error("HTTP/1.1 request timed out"), {
+          code: "ETIMEDOUT",
+        })
+      );
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 function isNxdomainError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   const { code, reason } = formatNetworkError(err);
@@ -551,6 +640,27 @@ async function checkDiscordInvite(
     return { ok: true };
   } catch {
     return { ok: true };
+  }
+}
+
+async function fetchGetWithHttp1Fallback(
+  url: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number
+): Promise<Response> {
+  try {
+    return await fetchImpl(url, {
+      method: "GET",
+      redirect: "manual",
+      headers: BROWSER_GET_HEADERS,
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: "no-store",
+    });
+  } catch (err) {
+    if (isHttp2StreamError(err)) {
+      return fetchViaHttp1(url, "GET", BROWSER_GET_HEADERS, timeoutMs);
+    }
+    throw err;
   }
 }
 
@@ -629,24 +739,12 @@ export async function checkSingleLink(
         }
         // Fallback to GET if HEAD fails with a network/connection error
         finalMethod = "GET";
-        res = await fetchImpl(currentUrl, {
-          method: "GET",
-          redirect: "manual",
-          headers: BROWSER_GET_HEADERS,
-          signal: AbortSignal.timeout(timeoutMs),
-          cache: "no-store",
-        });
+        res = await fetchGetWithHttp1Fallback(currentUrl, fetchImpl, timeoutMs);
       }
 
       if (HEAD_FALLBACK_STATUSES.has(res.status)) {
         finalMethod = "GET";
-        res = await fetchImpl(currentUrl, {
-          method: "GET",
-          redirect: "manual",
-          headers: BROWSER_GET_HEADERS,
-          signal: AbortSignal.timeout(timeoutMs),
-          cache: "no-store",
-        });
+        res = await fetchGetWithHttp1Fallback(currentUrl, fetchImpl, timeoutMs);
       }
     } catch (err) {
       if (isNxdomainError(err)) {
@@ -878,13 +976,11 @@ export async function checkSingleLink(
       if (finalMethod === "HEAD") {
         try {
           await validateUrlForFetch(currentUrl, options?.dnsLookup);
-          htmlResponse = await fetchImpl(currentUrl, {
-            method: "GET",
-            redirect: "manual",
-            headers: BROWSER_GET_HEADERS,
-            signal: AbortSignal.timeout(timeoutMs),
-            cache: "no-store",
-          });
+          htmlResponse = await fetchGetWithHttp1Fallback(
+            currentUrl,
+            fetchImpl,
+            timeoutMs
+          );
         } catch {
           htmlResponse = finalResponse;
         }
