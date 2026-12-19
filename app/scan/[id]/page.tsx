@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronRight,
   ExternalLink,
   Link2,
   ShieldAlert,
@@ -75,6 +76,27 @@ const STATUS_BADGES: Record<string, IssueBadgeConfig> = {
   },
 };
 
+const CATEGORY_LABELS: Record<string, string> = {
+  affiliate_tool: "Affiliate / Tool",
+  discord: "Discord",
+  drive_notion: "Drive / Notion",
+  googl: "goo.gl",
+  resource: "Resource",
+  social: "Social Profile",
+  other: "Other",
+};
+
+function getSkippedReason(link: TrackedLinkRow): string {
+  const domain = link.vendor_domain.toLowerCase();
+  if (domain === "youtube.com" || domain === "youtu.be") {
+    return "YouTube internal link";
+  }
+  if (link.link_category === "social") {
+    return "Social profile (social)";
+  }
+  return `Unmonitored (${CATEGORY_LABELS[link.link_category] ?? link.link_category})`;
+}
+
 interface OccurrenceRow {
   line_number: number;
   line_snippet: string;
@@ -83,6 +105,21 @@ interface OccurrenceRow {
     title: string | null;
     view_count: number;
   } | null;
+}
+
+function buildLinkStats(link: TrackedLinkRow) {
+  return deduplicateVideoOccurrences(
+    link.video_links
+      .filter((vl) => vl.videos !== null)
+      .map((vl) => ({
+        videoId: vl.videos!.youtube_video_id,
+        youtubeVideoId: vl.videos!.youtube_video_id,
+        videoTitle: vl.videos!.title || vl.videos!.youtube_video_id,
+        viewCount: Number(vl.videos!.view_count ?? 0),
+        lineNumber: vl.line_number,
+        lineSnippet: vl.line_snippet,
+      }))
+  );
 }
 
 interface TrackedLinkRow {
@@ -195,21 +232,7 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
 
   const issueLinksWithStats = links
     .filter((l) => l.status in STATUS_BADGES)
-    .map((l) => {
-      const stats = deduplicateVideoOccurrences(
-        l.video_links
-          .filter((vl) => vl.videos !== null)
-          .map((vl) => ({
-            videoId: vl.videos!.youtube_video_id,
-            youtubeVideoId: vl.videos!.youtube_video_id,
-            videoTitle: vl.videos!.title || vl.videos!.youtube_video_id,
-            viewCount: Number(vl.videos!.view_count ?? 0),
-            lineNumber: vl.line_number,
-            lineSnippet: vl.line_snippet,
-          }))
-      );
-      return { link: l, stats };
-    })
+    .map((l) => ({ link: l, stats: buildLinkStats(l) }))
     .sort((a, b) => {
       const aIsManual = a.link.status === "needs_manual_check" ? 1 : 0;
       const bIsManual = b.link.status === "needs_manual_check" ? 1 : 0;
@@ -217,10 +240,20 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
       return b.stats.combinedViews - a.stats.combinedViews;
     });
 
+  const healthyLinksWithStats = links
+    .filter((l) => l.is_monitored && l.status === "healthy")
+    .map((l) => ({ link: l, stats: buildLinkStats(l) }))
+    .sort((a, b) => b.stats.combinedViews - a.stats.combinedViews);
+
+  const skippedLinksWithStats = links
+    .filter((l) => !l.is_monitored)
+    .map((l) => ({ link: l, stats: buildLinkStats(l) }))
+    .sort((a, b) => b.stats.combinedViews - a.stats.combinedViews);
+
   const pendingCount = links.filter(
     (l) => l.is_monitored && l.status === "pending"
   ).length;
-  const healthyCount = links.filter((l) => l.status === "healthy").length;
+  const healthyCount = healthyLinksWithStats.length;
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6">
@@ -303,9 +336,11 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
           <h2 className="text-lg font-semibold text-zinc-950 dark:text-zinc-50">
             Priority Fix Queue (Grouped by Link)
           </h2>
-          <span className="text-xs text-zinc-500">
-            Sorted by combined affected views
-          </span>
+          {actionableIssueCount > 0 || manualCheckCount > 0 ? (
+            <span className="text-xs text-zinc-500">
+              Sorted by combined affected views
+            </span>
+          ) : null}
         </div>
 
         {issueLinksWithStats.length === 0 ? (
@@ -418,6 +453,111 @@ async function ScanReportContent({ params, searchParams }: ScanPageProps) {
             })}
           </div>
         )}
+      </section>
+
+      {/* Proof-of-Work Collapsible Sections */}
+      <section className="mt-8 space-y-3">
+        <details className="group rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+            <span className="flex items-center gap-2">
+              <ChevronRight className="h-4 w-4 text-zinc-400 transition-transform group-open:rotate-90" />
+              Verified Healthy Links ({healthyLinksWithStats.length})
+            </span>
+            <span className="text-xs font-normal text-zinc-500">
+              Checked &amp; passing
+            </span>
+          </summary>
+
+          {healthyLinksWithStats.length === 0 ? (
+            <div className="border-t border-zinc-100 px-5 py-4 text-xs text-zinc-500 dark:border-zinc-800">
+              No verified healthy links in this batch yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800 dark:border-zinc-800">
+              {healthyLinksWithStats.map(({ link, stats }) => {
+                let finalHost: string | null = null;
+                if (link.final_url && link.final_url !== link.normalized_url) {
+                  try {
+                    finalHost = new URL(link.final_url).hostname;
+                  } catch {
+                    finalHost = null;
+                  }
+                }
+                const categoryLabel =
+                  CATEGORY_LABELS[link.link_category] ?? link.link_category;
+
+                return (
+                  <div
+                    key={link.id}
+                    className="flex flex-col justify-between gap-2 px-5 py-3 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="break-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-900 dark:text-zinc-100">
+                        {link.normalized_url}
+                      </div>
+                      {link.final_url &&
+                      link.final_url !== link.normalized_url ? (
+                        <div className="break-all [overflow-wrap:anywhere] font-mono text-[11px] text-zinc-500">
+                          Final URL{finalHost ? ` (${finalHost})` : ""}:{" "}
+                          {link.final_url}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
+                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
+                        {categoryLabel}
+                      </span>
+                      <span className="text-zinc-500">
+                        {stats.uniqueVideoCount}{" "}
+                        {stats.uniqueVideoCount === 1 ? "video" : "videos"}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </details>
+
+        <details className="group rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+            <span className="flex items-center gap-2">
+              <ChevronRight className="h-4 w-4 text-zinc-400 transition-transform group-open:rotate-90" />
+              Skipped Links ({skippedLinksWithStats.length})
+            </span>
+            <span className="text-xs font-normal text-zinc-500">
+              Excluded from monitoring
+            </span>
+          </summary>
+
+          {skippedLinksWithStats.length === 0 ? (
+            <div className="border-t border-zinc-100 px-5 py-4 text-xs text-zinc-500 dark:border-zinc-800">
+              No links were skipped in this scan.
+            </div>
+          ) : (
+            <div className="divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800 dark:border-zinc-800">
+              {skippedLinksWithStats.map(({ link, stats }) => (
+                <div
+                  key={link.id}
+                  className="flex flex-col justify-between gap-2 px-5 py-3 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 flex-1 break-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-800 dark:text-zinc-200">
+                    {link.normalized_url}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                      {getSkippedReason(link)}
+                    </span>
+                    <span className="text-zinc-500">
+                      {stats.uniqueVideoCount}{" "}
+                      {stats.uniqueVideoCount === 1 ? "video" : "videos"}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </details>
       </section>
     </div>
   );
