@@ -111,7 +111,7 @@ export default function HomePage() {
               parameters, and expired Discord, Drive, or Notion resources.
             </p>
 
-            <div className="mx-auto mt-8 max-w-xl text-left">
+            <div id="free-scanner" className="mx-auto mt-8 max-w-xl scroll-mt-24 text-left">
               <FreeScanForm />
             </div>
           </div>
@@ -170,81 +170,122 @@ export default function HomePage() {
             </div>
 
             <div className="mt-8 grid gap-6 sm:grid-cols-3">
-              <div className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-sm font-medium text-zinc-500">
-                  Free Scan
+              <div className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+                <div>
+                  <div className="text-sm font-medium text-zinc-500">
+                    Free Scan
+                  </div>
+                  <div className="mt-2 text-3xl font-bold">$0</div>
+                  <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+                    Instant public audit of your last ~50 videos.
+                  </p>
+                  <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      No login or OAuth
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      Vendor-grouped fix queue
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      YouTube Studio edit links
+                    </li>
+                  </ul>
                 </div>
-                <div className="mt-2 text-3xl font-bold">$0</div>
-                <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-                  Instant public audit of your last ~50 videos.
-                </p>
-                <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    No login or OAuth
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    Vendor-grouped fix queue
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    YouTube Studio edit links
-                  </li>
-                </ul>
+
+                <div className="mt-6 pt-2">
+                  <a
+                    href="#free-scanner"
+                    className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-900 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    Run Free Scan
+                  </a>
+                </div>
               </div>
 
-              <div className="rounded-xl border-2 border-emerald-600 bg-white p-6 dark:bg-zinc-900">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-emerald-600">
-                    Creator (Beta)
-                  </span>
-                  <span className="rounded bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                    Early Access
-                  </span>
+              <div className="flex flex-col justify-between rounded-xl border-2 border-emerald-600 bg-white p-6 dark:bg-zinc-900">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium text-emerald-600">
+                      Creator (Beta)
+                    </span>
+                    <span className="rounded bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                      Early Access
+                    </span>
+                  </div>
+                  <div className="mt-2 text-3xl font-bold">~$19/mo</div>
+                  <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+                    Weekly automated monitoring for growing channels.
+                  </p>
+                  <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      2-stage retry &amp; deduped alerts
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      Weekly All-Clear digest
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      View velocity prioritization
+                    </li>
+                  </ul>
                 </div>
-                <div className="mt-2 text-3xl font-bold">~$19/mo</div>
-                <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-                  Weekly automated monitoring for growing channels.
-                </p>
-                <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    2-stage retry &amp; deduped alerts
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    Weekly All-Clear digest
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    View velocity prioritization
-                  </li>
-                </ul>
+
+                <div className="mt-6 space-y-2 pt-2">
+                  <Link
+                    href="/auth/signup?plan=creator"
+                    prefetch={false}
+                    className="inline-flex h-10 w-full items-center justify-center rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700"
+                  >
+                    Start Free Beta
+                  </Link>
+                  <p className="text-center text-[11px] text-zinc-500">
+                    No credit card required during beta
+                  </p>
+                </div>
               </div>
 
-              <div className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
-                <div className="text-sm font-medium text-zinc-500">
-                  Pro (Beta)
+              <div className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+                <div>
+                  <div className="text-sm font-medium text-zinc-500">
+                    Pro (Beta)
+                  </div>
+                  <div className="mt-2 text-3xl font-bold">~$39/mo</div>
+                  <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+                    Deep back-catalog coverage for established creators.
+                  </p>
+                  <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      Higher video &amp; channel caps
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      Priority re-check cadence
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      Full redirect &amp; param history
+                    </li>
+                  </ul>
                 </div>
-                <div className="mt-2 text-3xl font-bold">~$39/mo</div>
-                <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-                  Deep back-catalog coverage for established creators.
-                </p>
-                <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    Higher video &amp; channel caps
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    Priority re-check cadence
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check className="h-4 w-4 text-emerald-600" />
-                    Full redirect &amp; param history
-                  </li>
-                </ul>
+
+                <div className="mt-6 space-y-2 pt-2">
+                  <Link
+                    href="/auth/signup?plan=pro"
+                    prefetch={false}
+                    className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-900 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                  >
+                    Request Early Access
+                  </Link>
+                  <p className="text-center text-[11px] text-zinc-500">
+                    No credit card required during beta
+                  </p>
+                </div>
               </div>
             </div>
           </div>

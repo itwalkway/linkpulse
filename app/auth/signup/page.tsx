@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
@@ -12,12 +12,23 @@ function SignupForm() {
   const searchParams = useSearchParams();
   const claimId = searchParams.get("claim");
   const claimToken = searchParams.get("t");
+  const plan = searchParams.get("plan");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    if (claimId) return;
+    const supabase = createSupabaseBrowserClient();
+    void supabase.auth.getUser().then(({ data }) => {
+      if (data.user) {
+        router.replace("/dashboard");
+      }
+    });
+  }, [claimId, router]);
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -82,7 +93,11 @@ function SignupForm() {
         <p className="mt-1 text-sm text-zinc-500">
           {claimId
             ? "Save this scan and enable weekly zero-OAuth monitoring."
-            : "Start monitoring your YouTube links without OAuth."}
+            : plan === "pro"
+              ? "Join Pro (Beta) early access — no credit card required."
+              : plan === "creator"
+                ? "Start Creator (Beta) free — no credit card required."
+                : "Start monitoring your YouTube links without OAuth."}
         </p>
       </div>
 
