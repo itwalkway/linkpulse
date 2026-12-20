@@ -1,11 +1,13 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { ArrowRight, Tv } from "lucide-react";
 import { FreeScanForm } from "@/src/components/free-scan-form";
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 
 async function DashboardChannelsContent() {
+  await connection();
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },

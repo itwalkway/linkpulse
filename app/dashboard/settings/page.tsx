@@ -1,9 +1,11 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { SettingsForm } from "@/src/components/dashboard/settings-form";
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 
 async function SettingsContent() {
+  await connection();
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
