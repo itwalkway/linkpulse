@@ -1,4 +1,4 @@
-import { parse as parseTld } from "tldts";
+import { getDomain, parse as parseTld } from "tldts";
 
 export type LinkCategory =
   | "affiliate_tool"
@@ -57,16 +57,36 @@ const AFFILIATE_PARAM_KEYS = new Set([
   "utm_campaign",
   "promo",
   "coupon",
+  "cjdata",
+  "aid",
+  "clickid",
+  "irgwc",
+  "afsrc",
+  "aff_id",
+  "offer_id",
+  "isc",
 ]);
 
 const AFFILIATE_DOMAINS = new Set([
   "amzn.to",
   "geni.us",
   "bit.ly",
+  "s.gy",
   "shrsl.com",
   "prf.hn",
   "sjv.io",
+  "pxf.io",
   "partnerstack.com",
+  "partnerlinks.io",
+  "8odi.net",
+  "evyy.net",
+  "7eer.net",
+  "ojrq.net",
+  "tkqlhce.com",
+  "anrdoezrs.net",
+  "dpbolvw.net",
+  "jdoqocy.com",
+  "kqzyfj.com",
 ]);
 
 // Matches standard http(s) URLs as well as common protocol typos like htps://, htp://, ttps://
@@ -112,8 +132,9 @@ function stripTrailingPunctuation(token: string): {
   return { cleaned, strippedTrailing: stripped };
 }
 
-function normalizeHost(hostname: string): string {
-  return hostname.toLowerCase().replace(/^www\./, "");
+function getRootDomain(hostname: string): string {
+  const lower = hostname.toLowerCase();
+  return getDomain(lower) ?? lower.replace(/^www\./, "");
 }
 
 export function normalizeUrl(rawUrl: string): {
@@ -136,10 +157,11 @@ export function normalizeUrl(rawUrl: string): {
     return null;
   }
 
-  const vendorDomain = normalizeHost(parsed.hostname);
-  if (!vendorDomain || !vendorDomain.includes(".")) {
+  const exactHost = parsed.hostname.toLowerCase();
+  if (!exactHost || !exactHost.includes(".")) {
     return null;
   }
+  const vendorDomain = exactHost.replace(/^www\./, "");
 
   // Sort query params deterministically for grouping
   const paramEntries = Array.from(parsed.searchParams.entries()).sort((a, b) =>
@@ -149,7 +171,7 @@ export function normalizeUrl(rawUrl: string): {
     new Set(paramEntries.map(([k]) => k.toLowerCase()))
   );
 
-  const normalized = new URL(`${parsed.protocol}//${vendorDomain}`);
+  const normalized = new URL(`${parsed.protocol}//${exactHost}`);
   if (
     parsed.port &&
     !(
@@ -205,10 +227,15 @@ export function categorizeLink(
     return { linkCategory: "googl", isMonitored: true };
   }
 
+  const rootDomain = getRootDomain(vendorDomain);
   const hasAffiliateParam = originalParams.some((p) =>
     AFFILIATE_PARAM_KEYS.has(p)
   );
-  if (hasAffiliateParam || AFFILIATE_DOMAINS.has(vendorDomain)) {
+  if (
+    hasAffiliateParam ||
+    AFFILIATE_DOMAINS.has(vendorDomain) ||
+    AFFILIATE_DOMAINS.has(rootDomain)
+  ) {
     return { linkCategory: "affiliate_tool", isMonitored: true };
   }
 

@@ -107,6 +107,8 @@ const KNOWN_URL_SHORTENERS = new Set([
   "s.id",
   "bl.ink",
   "clck.ru",
+  "s.id",
+  "s.gy",
   "v.gd",
 ]);
 
@@ -197,15 +199,20 @@ const AFFILIATE_ROUTER_DOMAINS = new Set([
   "shareasale.com",
   "grsm.io",
   "go2cloud.org",
+  "8odi.net",
+  "evyy.net",
+  "7eer.net",
+  "ojrq.net",
+  "tkqlhce.com",
+  "anrdoezrs.net",
+  "dpbolvw.net",
+  "jdoqocy.com",
+  "kqzyfj.com",
 ]);
 
 const AFFILIATE_TRACKING_DOMAINS = new Set([
   "hostg.xyz",
   "cj.com",
-  "anrdoezrs.net",
-  "tkqlhce.com",
-  "dpbolvw.net",
-  "jdoqocy.com",
   "clickbank.net",
   "digistore24.com",
   ...AFFILIATE_ROUTER_DOMAINS,
@@ -216,6 +223,13 @@ const AFFILIATE_TRACKING_PARAMS = [
   "offer_id",
   "url_id",
   "click_id",
+  "cjdata",
+  "aid",
+  "clickid",
+  "irgwc",
+  "afsrc",
+  "fpr",
+  "isc",
 ] as const;
 
 const HEAD_FALLBACK_STATUSES = new Set([400, 403, 404, 405, 406, 500, 501]);
@@ -578,9 +592,24 @@ function isNxdomainError(err: unknown): boolean {
   const msg = reason.toLowerCase();
   return (
     upperCode === "ENOTFOUND" ||
+    upperCode === "EAI_AGAIN" ||
     msg.includes("enotfound") ||
+    msg.includes("eai_again") ||
     msg.includes("dns resolution failed")
   );
+}
+
+function buildWwwRetryUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.toLowerCase().startsWith("www.")) {
+      return null;
+    }
+    parsed.hostname = `www.${parsed.hostname}`;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 function buildFailResult(
@@ -698,28 +727,60 @@ export async function checkSingleLink(
     } catch (err) {
       if (err instanceof SsrfBlockedError) {
         if (isNxdomainError(err)) {
-          return buildFailResult(
-            previousFailStreak,
-            null,
-            currentUrl,
+          const wwwCandidate = buildWwwRetryUrl(currentUrl);
+          if (wwwCandidate) {
+            try {
+              await validateUrlForFetch(wwwCandidate, options?.dnsLookup);
+              currentUrl = wwwCandidate;
+            } catch (wwwErr) {
+              if (wwwErr instanceof SsrfBlockedError && !isNxdomainError(wwwErr)) {
+                return {
+                  status: "needs_manual_check",
+                  httpStatus: null,
+                  finalUrl: wwwCandidate,
+                  redirectChain,
+                  originalParams: [],
+                  droppedParams: [],
+                  failStreak: 0,
+                  statusReason: wwwErr.message,
+                  nextRecheckAt: null,
+                };
+              }
+              return buildFailResult(
+                previousFailStreak,
+                null,
+                currentUrl,
+                redirectChain,
+                [],
+                err.message
+              );
+            }
+          } else {
+            return buildFailResult(
+              previousFailStreak,
+              null,
+              currentUrl,
+              redirectChain,
+              [],
+              err.message
+            );
+          }
+        } else {
+          return {
+            status: "needs_manual_check",
+            httpStatus: null,
+            finalUrl: currentUrl,
             redirectChain,
-            [],
-            err.message
-          );
+            originalParams: [],
+            droppedParams: [],
+            failStreak: 0,
+            statusReason: err.message,
+            nextRecheckAt: null,
+          };
         }
-        return {
-          status: "needs_manual_check",
-          httpStatus: null,
-          finalUrl: currentUrl,
-          redirectChain,
-          originalParams: [],
-          droppedParams: [],
-          failStreak: 0,
-          statusReason: err.message,
-          nextRecheckAt: null,
-        };
+      } else {
+        throw err;
       }
-      throw err;
     }
 
     let res: Response;

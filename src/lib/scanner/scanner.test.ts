@@ -54,7 +54,7 @@ describe("extractor", () => {
     const links = extractLinksFromDescription(desc);
     assert.equal(links.length, 2);
     assert.equal(links[0]!.normalizedUrl, "https://notion.so/templates");
-    assert.equal(links[1]!.normalizedUrl, "https://hostinger.com/deal");
+    assert.equal(links[1]!.normalizedUrl, "https://www.hostinger.com/deal");
   });
 
   it("categorizes social links as unmonitored and affiliate/special links as monitored", () => {
@@ -395,6 +395,128 @@ describe("affiliate param stripping & checker heuristics", () => {
     );
     assert.equal(res.status, "needs_manual_check");
     assert.match(res.statusReason ?? "", /ECONNRESET/);
+  });
+
+  it("preserves www. on extraction/check and retries bare domain DNS failure with www.", async () => {
+    const extracted = extractLinksFromDescription(
+      "CJ link: https://www.tkqlhce.com/click-101927813-17365611"
+    );
+    assert.equal(
+      extracted[0]?.normalizedUrl,
+      "https://www.tkqlhce.com/click-101927813-17365611"
+    );
+    assert.equal(extracted[0]?.linkCategory, "affiliate_tool");
+
+    const mockDns = async (hostname: string) => {
+      if (hostname === "tkqlhce.com") {
+        throw Object.assign(new Error("getaddrinfo ENOTFOUND tkqlhce.com"), {
+          code: "ENOTFOUND",
+        });
+      }
+      return [{ address: "93.184.216.34", family: 4 }];
+    };
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.startsWith("https://www.tkqlhce.com")) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://vendor.com/?cjdata=MXxOfDB8WXww" },
+        });
+      }
+      return new Response("<html><body>Vendor</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+
+    // Bare domain fails DNS, retries once with www., and resolves healthy
+    const res = await checkSingleLink(
+      {
+        url: "https://tkqlhce.com/click-101927813-17365611",
+        linkCategory: "affiliate_tool",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "healthy");
+    assert.equal(res.finalUrl, "https://vendor.com/?cjdata=MXxOfDB8WXww");
+  });
+
+  it("treats zc.s.gy shortlink -> zapier.com with UTMs as healthy baseline and alerts on later change", async () => {
+    const targetUrl =
+      "https://zapier.com/mcp?utm_campaign=zapier&utm_source=youtube&utm_content=123";
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://zc.s.gy/sU9Gyx") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: targetUrl },
+        });
+      }
+      return new Response("<html><body>Zapier MCP</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const first = await checkSingleLink(
+      { url: "https://zc.s.gy/sU9Gyx", linkCategory: "affiliate_tool" },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(first.status, "healthy");
+    assert.equal(first.finalUrl, targetUrl);
+
+    const changed = await checkSingleLink(
+      {
+        url: "https://zc.s.gy/sU9Gyx",
+        linkCategory: "affiliate_tool",
+        previousFinalUrl: "https://otherdomain.com/",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(changed.status, "redirect_changed");
+  });
+
+  it("treats appsumo.8odi.net -> appsumo.com with clickId/irgwc/afsrc as healthy baseline", async () => {
+    const targetUrl =
+      "https://appsumo.com/?clickId=abc123&irgwc=1&afsrc=1&utm_source=IR";
+    const extracted = extractLinksFromDescription(
+      `Deal: https://appsumo.8odi.net/k4QrVV`
+    );
+    assert.equal(extracted[0]?.linkCategory, "affiliate_tool");
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://appsumo.8odi.net/k4QrVV") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: targetUrl },
+        });
+      }
+      return new Response("<html><body>AppSumo</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const first = await checkSingleLink(
+      { url: "https://appsumo.8odi.net/k4QrVV", linkCategory: "affiliate_tool" },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(first.status, "healthy");
+    assert.equal(first.finalUrl, targetUrl);
+
+    const changed = await checkSingleLink(
+      {
+        url: "https://appsumo.8odi.net/k4QrVV",
+        linkCategory: "affiliate_tool",
+        previousFinalUrl: "https://hijacked-site.com/",
+      },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(changed.status, "redirect_changed");
   });
 
   it("implements 2-stage retry (suspect_fail -> confirmed_broken) on 404", async () => {
