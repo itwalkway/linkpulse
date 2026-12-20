@@ -130,6 +130,119 @@ describe("affiliate param stripping & checker heuristics", () => {
     assert.equal(pathCollapsed.changed, true);
   });
 
+  it("ignores Soft-404 cues inside script/hydration payloads while catching visible text", () => {
+    const hydrationHtml = `
+      <html>
+        <head><title>Skool - Jono Catliff invited you</title></head>
+        <body>
+          <div>Jono Catliff invited you to join Automatable</div>
+          <script id="__NEXT_DATA__" type="application/json">{"errors":{"suspended":"account suspended"}}</script>
+          <style>.hidden::after { content: "page not found"; }</style>
+        </body>
+      </html>
+    `;
+    assert.equal(detectSoft404(hydrationHtml), null);
+
+    const visibleSuspendedHtml = `
+      <html>
+        <head><title>Notice</title></head>
+        <body><h1>This account suspended due to billing</h1></body>
+      </html>
+    `;
+    assert.ok(detectSoft404(visibleSuspendedHtml));
+  });
+
+  it("treats custom short-links redirecting to YouTube videos as healthy non-issues", async () => {
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://jonocatliff.com/youtube/flj2") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://www.youtube.com/watch?v=flj2-nNsN4w" },
+        });
+      }
+      return new Response("<html><body>YouTube</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const res = await checkSingleLink(
+      { url: "https://jonocatliff.com/youtube/flj2", linkCategory: "resource" },
+      { fetchImpl: mockFetch, dnsLookup: mockDns }
+    );
+    assert.equal(res.status, "healthy");
+    assert.equal(res.shortenerLabel, "YouTube redirect");
+  });
+
+  it("treats affiliate/partner redirects (via, invite_code, ps_partner_key, gspk, utm_creator, utm_source+utm_campaign) as healthy while flagging bare domain jumps", async () => {
+    const mockDns = async () => [{ address: "93.184.216.34", family: 4 }];
+
+    const cases = [
+      {
+        from: "https://jonocatliff.com/go/instantly/vid1",
+        to: "https://instantly.ai/?via=jono",
+      },
+      {
+        from: "https://jonocatliff.com/go/higgsfield/vid1",
+        to: "https://higgsfield.ai/?utm_category=af&utm_creator=jonocatliff&invite_code=abc",
+      },
+      {
+        from: "https://jonocatliff.com/go/n8n/vid1",
+        to: "https://n8n.io/?ps_partner_key=pk1&ps_xid=x1&gsxid=g1&gspk=gp1",
+      },
+      {
+        from: "https://jonocatliff.com/go/apollo/vid1",
+        to: "https://www.apollo.io/sign-up?gspartnerkey=k1&utm_medium=partnerz&utm_source=affiliates_partnerstack",
+      },
+      {
+        from: "https://jonocatliff.com/skool/vid1",
+        to: "https://www.skool.com/automatable/about?utm_source=youtube&utm_campaign=launch",
+      },
+    ];
+
+    for (const c of cases) {
+      const mockFetch: typeof fetch = async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === c.from) {
+          return new Response(null, { status: 302, headers: { location: c.to } });
+        }
+        return new Response("<html><body>Partner Landing</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        });
+      };
+
+      const res = await checkSingleLink(
+        { url: c.from, linkCategory: "resource" },
+        { fetchImpl: mockFetch, dnsLookup: mockDns }
+      );
+      assert.equal(res.status, "healthy", `Expected healthy for ${c.to}`);
+    }
+
+    // Bare cross-domain redirect with no tracking params should still surface redirect_changed
+    const bareFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://jonocatliff.com/go/zapier/vid1") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://zapier.com/" },
+        });
+      }
+      return new Response("<html><body>Zapier</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+
+    const bareRes = await checkSingleLink(
+      { url: "https://jonocatliff.com/go/zapier/vid1", linkCategory: "resource" },
+      { fetchImpl: bareFetch, dnsLookup: mockDns }
+    );
+    assert.equal(bareRes.status, "redirect_changed");
+  });
+
   it("detects Soft-404 HTML cues", () => {
     assert.ok(detectSoft404("<html><title>Page Not Found</title></html>"));
     assert.ok(detectSoft404("<div>Sorry, this offer expired last week.</div>"));

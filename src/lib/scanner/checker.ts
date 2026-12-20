@@ -219,6 +219,11 @@ const AFFILIATE_TRACKING_DOMAINS = new Set([
 ]);
 
 const AFFILIATE_TRACKING_PARAMS = [
+  "ref",
+  "via",
+  "aff",
+  "fp_ref",
+  "tag",
   "aff_id",
   "offer_id",
   "url_id",
@@ -230,7 +235,17 @@ const AFFILIATE_TRACKING_PARAMS = [
   "afsrc",
   "fpr",
   "isc",
+  "invite_code",
+  "ps_partner_key",
+  "ps_xid",
+  "pscd",
+  "gsxid",
+  "gspk",
+  "gspartnerkey",
+  "utm_creator",
 ] as const;
+
+const YOUTUBE_ROOT_DOMAINS = new Set(["youtube.com", "youtu.be"]);
 
 const HEAD_FALLBACK_STATUSES = new Set([400, 403, 404, 405, 406, 500, 501]);
 
@@ -256,10 +271,31 @@ function isOfficialAffiliateTrackingHop(url: URL): boolean {
   ) {
     return true;
   }
-  const keys = new Set(
-    Array.from(url.searchParams.keys()).map((k) => k.toLowerCase())
-  );
-  return AFFILIATE_TRACKING_PARAMS.some((p) => keys.has(p));
+
+  const paramsLower = new Map<string, string>();
+  for (const [k, v] of url.searchParams.entries()) {
+    paramsLower.set(k.toLowerCase(), v.toLowerCase());
+  }
+
+  if (AFFILIATE_TRACKING_PARAMS.some((p) => paramsLower.has(p))) {
+    return true;
+  }
+
+  // Partner/affiliate marker values (e.g. utm_category=af, utm_medium=partnerz, affiliates_partnerstack)
+  if (
+    paramsLower.get("utm_category") === "af" ||
+    paramsLower.get("utm_medium") === "partnerz" ||
+    paramsLower.get("utm_source") === "affiliates_partnerstack"
+  ) {
+    return true;
+  }
+
+  // Intentional tracked campaign/community redirects carrying both utm_source and utm_campaign
+  if (paramsLower.has("utm_source") && paramsLower.has("utm_campaign")) {
+    return true;
+  }
+
+  return false;
 }
 
 function isBrandedRedirectSubdomain(hostname: string, rootDomain: string): boolean {
@@ -309,6 +345,17 @@ export function detectRedirectChange(
 
   const startRoot = getRegistrableDomain(start.hostname);
   const endRoot = getRegistrableDomain(end.hostname);
+
+  // Branded short-links resolving to YouTube videos/channels are intentional non-issues
+  if (YOUTUBE_ROOT_DOMAINS.has(endRoot)) {
+    return {
+      changed: false,
+      reason: null,
+      isShortener: true,
+      shortenerLabel: "YouTube redirect",
+    };
+  }
+
   const shortener = isKnownShortenerHost(start.hostname);
   const shortenerLabel = shortener ? `Shortener → ${endRoot}` : null;
 
@@ -403,9 +450,26 @@ export function detectRedirectChange(
   };
 }
 
+export function extractVisibleTextForSoft404(html: string): string {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const titleText = titleMatch?.[1] ?? "";
+
+  const bodySource = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<script\b[^>]*>[\s\S]*?(?:<\/script>|$)/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?(?:<\/style>|$)/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?(?:<\/noscript>|$)/gi, " ")
+    .replace(/<template\b[^>]*>[\s\S]*?(?:<\/template>|$)/gi, " ")
+    .replace(/<svg\b[^>]*>[\s\S]*?(?:<\/svg>|$)/gi, " ")
+    .replace(/<[^>]+>/g, " ");
+
+  return `${titleText} ${bodySource}`.replace(/\s+/g, " ").trim();
+}
+
 export function detectSoft404(html: string): string | null {
+  const visibleText = extractVisibleTextForSoft404(html);
   for (const pattern of SOFT_404_PATTERNS) {
-    if (pattern.test(html)) {
+    if (pattern.test(visibleText)) {
       return `Soft-404 cue matched: ${pattern.source}`;
     }
   }

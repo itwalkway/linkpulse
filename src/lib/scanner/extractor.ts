@@ -55,6 +55,7 @@ const AFFILIATE_PARAM_KEYS = new Set([
   "utm_source",
   "utm_medium",
   "utm_campaign",
+  "utm_creator",
   "promo",
   "coupon",
   "cjdata",
@@ -64,6 +65,13 @@ const AFFILIATE_PARAM_KEYS = new Set([
   "afsrc",
   "aff_id",
   "offer_id",
+  "invite_code",
+  "ps_partner_key",
+  "ps_xid",
+  "pscd",
+  "gsxid",
+  "gspk",
+  "gspartnerkey",
   "isc",
 ]);
 
