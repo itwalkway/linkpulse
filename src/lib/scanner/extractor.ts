@@ -97,6 +97,32 @@ const AFFILIATE_DOMAINS = new Set([
   "kqzyfj.com",
 ]);
 
+const BARE_NO_PATH_TLDS = new Set([
+  "com",
+  "org",
+  "net",
+  "edu",
+  "gov",
+  "io",
+  "ai",
+  "co",
+  "tech",
+  "dev",
+  "gg",
+  "so",
+  "be",
+  "ly",
+  "me",
+  "us",
+  "uk",
+  "ca",
+  "de",
+  "fr",
+  "au",
+  "co.uk",
+  "com.au",
+]);
+
 // Matches standard http(s) URLs as well as common protocol typos like htps://, htp://, ttps://
 const URL_TOKEN_REGEX =
   /(?:https?|htps|htp|ttps):\/\/[^\s<>"{}|\\^`[\]]+|(?:https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s<>"{}|\\^`[\]]*)?/gi;
@@ -328,15 +354,18 @@ export function extractLinksFromDescription(
           }
         }
 
-        // Skip bare filename-like or prose-join matches without scheme (e.g. "Spark.This", "v1.0", "index.ts")
+        // Skip bare filename-like or prose-join matches without scheme (e.g. "Spark.This", "BeamNG.drive", "Next.js", "README.md")
         const hasExplicitScheme =
           /^https?:\/\//i.test(cleaned) || MALFORMED_SCHEME_REGEX.test(cleaned);
         if (!hasExplicitScheme && !/^www\./i.test(cleaned)) {
+          const hasPathOrQuery =
+            cleaned.includes("/") ||
+            cleaned.includes(":") ||
+            cleaned.includes("?");
+
           // Reject capitalized sentence joins like "Spark.This" when there is no path, port, or query
           if (
-            !cleaned.includes("/") &&
-            !cleaned.includes(":") &&
-            !cleaned.includes("?") &&
+            !hasPathOrQuery &&
             /^[A-Z][a-zA-Z0-9]*\.[A-Z][a-zA-Z0-9]*$/.test(cleaned)
           ) {
             continue;
@@ -346,6 +375,14 @@ export function extractLinksFromDescription(
           const tldInfo = parseTld(hostPart);
           if (!tldInfo.isIcann) {
             continue;
+          }
+
+          // For bare tokens with no scheme, no www., and no path/query, require a standard web TLD
+          if (!hasPathOrQuery) {
+            const suffix = tldInfo.publicSuffix?.toLowerCase() ?? "";
+            if (!BARE_NO_PATH_TLDS.has(suffix)) {
+              continue;
+            }
           }
         }
 

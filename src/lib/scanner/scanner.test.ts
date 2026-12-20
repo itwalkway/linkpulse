@@ -57,6 +57,32 @@ describe("extractor", () => {
     assert.equal(links[1]!.normalizedUrl, "https://www.hostinger.com/deal");
   });
 
+  it("does not extract bare prose/product names like BeamNG.drive, Next.js, Node.js, or README.md", () => {
+    const desc = [
+      "...screen sharing in BeamNG.drive and GTA VI...",
+      "Built with Next.js and Node.js, see README.md",
+    ].join("\n");
+
+    const links = extractLinksFromDescription(desc);
+    assert.equal(links.length, 0);
+  });
+
+  it("extracts explicit .drive URLs, path-based bare domains, and standard bare web TLDs", () => {
+    const desc = [
+      "Visit https://beamng.drive",
+      "See beamng.drive/mods",
+      "Check make.com, solid.tech/matt, and instagram.com/mattvidpro",
+    ].join("\n");
+
+    const links = extractLinksFromDescription(desc);
+    assert.equal(links.length, 5);
+    assert.equal(links[0]!.normalizedUrl, "https://beamng.drive");
+    assert.equal(links[1]!.normalizedUrl, "https://beamng.drive/mods");
+    assert.equal(links[2]!.normalizedUrl, "https://make.com");
+    assert.equal(links[3]!.normalizedUrl, "https://solid.tech/matt");
+    assert.equal(links[4]!.normalizedUrl, "https://instagram.com/mattvidpro");
+  });
+
   it("categorizes social links as unmonitored and affiliate/special links as monitored", () => {
     const desc = [
       "Twitter: https://x.com/creator",
