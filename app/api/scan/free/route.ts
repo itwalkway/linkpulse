@@ -17,6 +17,7 @@ import {
   hashClientIp,
   sha256Hex,
 } from "@/src/lib/security/tokens";
+import { isCurrentSessionAdminBypass } from "@/src/lib/auth/admin";
 import { getSupabaseAdmin } from "@/src/lib/supabase/admin";
 
 const FreeScanRequestSchema = z.object({
@@ -89,62 +90,66 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 1. Rate-limit by hashed client IP (max 5/day)
-  const ipHash = hashClientIp(getClientIp(request));
-  const today = new Date().toISOString().slice(0, 10);
+  // 1. Rate-limit by hashed client IP (max 5/day) unless server-session admin bypass applies
+  const isAdminBypass = await isCurrentSessionAdminBypass();
 
-  const { data: rateRow, error: rateReadErr } = await supabase
-    .from("scan_rate_limits")
-    .select("count")
-    .eq("ip_hash", ipHash)
-    .eq("window_date", today)
-    .maybeSingle();
+  if (!isAdminBypass) {
+    const ipHash = hashClientIp(getClientIp(request));
+    const today = new Date().toISOString().slice(0, 10);
 
-  if (rateReadErr) {
-    console.error("[scan/free] rate limit read failed:", {
-      code: rateReadErr.code,
-      message: rateReadErr.message,
-      details: rateReadErr.details,
-      hint: rateReadErr.hint,
-    });
-    return NextResponse.json(
-      {
-        error: "Failed to verify rate limit.",
-        code: rateReadErr.code ?? "RATE_LIMIT_READ_ERROR",
-      },
-      { status: 500 }
-    );
-  }
+    const { data: rateRow, error: rateReadErr } = await supabase
+      .from("scan_rate_limits")
+      .select("count")
+      .eq("ip_hash", ipHash)
+      .eq("window_date", today)
+      .maybeSingle();
 
-  const currentCount = rateRow?.count ?? 0;
-  if (currentCount >= MAX_DAILY_SCANS_PER_IP) {
-    return NextResponse.json(
-      {
-        error:
-          "Daily free scan limit reached (5 scans per day). Sign in to monitor channels automatically.",
-      },
-      { status: 429 }
-    );
-  }
+    if (rateReadErr) {
+      console.error("[scan/free] rate limit read failed:", {
+        code: rateReadErr.code,
+        message: rateReadErr.message,
+        details: rateReadErr.details,
+        hint: rateReadErr.hint,
+      });
+      return NextResponse.json(
+        {
+          error: "Failed to verify rate limit.",
+          code: rateReadErr.code ?? "RATE_LIMIT_READ_ERROR",
+        },
+        { status: 500 }
+      );
+    }
 
-  const { error: rateUpsertErr } = await supabase
-    .from("scan_rate_limits")
-    .upsert(
-      {
-        ip_hash: ipHash,
-        window_date: today,
-        count: currentCount + 1,
-      },
-      { onConflict: "ip_hash,window_date" }
-    );
+    const currentCount = rateRow?.count ?? 0;
+    if (currentCount >= MAX_DAILY_SCANS_PER_IP) {
+      return NextResponse.json(
+        {
+          error:
+            "Daily free scan limit reached (5 scans per day). Sign in to monitor channels automatically.",
+        },
+        { status: 429 }
+      );
+    }
 
-  if (rateUpsertErr) {
-    console.error("[scan/free] rate limit upsert failed:", {
-      code: rateUpsertErr.code,
-      message: rateUpsertErr.message,
-      details: rateUpsertErr.details,
-      hint: rateUpsertErr.hint,
-    });
+    const { error: rateUpsertErr } = await supabase
+      .from("scan_rate_limits")
+      .upsert(
+        {
+          ip_hash: ipHash,
+          window_date: today,
+          count: currentCount + 1,
+        },
+        { onConflict: "ip_hash,window_date" }
+      );
+
+    if (rateUpsertErr) {
+      console.error("[scan/free] rate limit upsert failed:", {
+        code: rateUpsertErr.code,
+        message: rateUpsertErr.message,
+        details: rateUpsertErr.details,
+        hint: rateUpsertErr.hint,
+      });
+    }
   }
 
   // 2. Sync YouTube channel + last ~50 videos (no search.list)

@@ -12,6 +12,7 @@ import {
   syncYouTubeChannel,
   YouTubeSyncError,
 } from "@/src/lib/scanner/youtube";
+import { isAdminBypassUser } from "@/src/lib/auth/admin";
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 
 const SYNC_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
@@ -107,7 +108,9 @@ export async function syncChannelNowAction(
     return { ok: false, message: "Channel not found." };
   }
 
-  if (channel.last_synced_at) {
+  const isAdminBypass = isAdminBypassUser(user);
+
+  if (!isAdminBypass && channel.last_synced_at) {
     const elapsed =
       Date.now() - new Date(channel.last_synced_at as string).getTime();
     if (elapsed < SYNC_COOLDOWN_MS) {
