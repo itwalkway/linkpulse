@@ -8,6 +8,7 @@ import {
   extractLinksFromDescription,
   type ExtractedLink,
 } from "@/src/lib/scanner/extractor";
+import { prioritizeLinksForCheck } from "@/src/lib/scanner/prioritize";
 import {
   syncYouTubeChannel,
   YouTubeSyncError,
@@ -239,7 +240,7 @@ export async function syncChannelNowAction(
   const { data: allLinks } = await supabase
     .from("tracked_links")
     .select(
-      "id, normalized_url, link_category, fail_streak, final_url, status, is_monitored, is_ignored"
+      "id, normalized_url, link_category, fail_streak, final_url, status, is_monitored, is_ignored, fixed_at, last_checked_at"
     )
     .eq("channel_id", channelId);
 
@@ -273,22 +274,31 @@ export async function syncChannelNowAction(
     }
   }
 
-  const toCheck = (allLinks ?? [])
-    .filter(
-      (l) =>
-        l.is_monitored &&
-        !l.is_ignored &&
-        l.status !== "format_typo"
-    )
-    .slice(0, 30);
+  const typedLinks = (allLinks ?? []) as Array<{
+    id: string;
+    normalized_url: string;
+    link_category: string;
+    fail_streak: number | null;
+    final_url: string | null;
+    status: string;
+    is_monitored: boolean;
+    is_ignored: boolean;
+    fixed_at: string | null;
+    last_checked_at: string | null;
+  }>;
+
+  const {
+    batch: toCheck,
+    remainingPendingAfterBatch,
+  } = prioritizeLinksForCheck(typedLinks, 30);
 
   if (toCheck.length > 0) {
     const results = await checkLinksBatch(
       toCheck.map((l) => ({
-        url: l.normalized_url as string,
+        url: l.normalized_url,
         linkCategory: l.link_category as ExtractedLink["linkCategory"],
         previousFailStreak: Number(l.fail_streak ?? 0),
-        previousFinalUrl: (l.final_url as string | null) ?? null,
+        previousFinalUrl: l.final_url ?? null,
       })),
       { concurrency: 5, perDomainDelayMs: 650, timeoutMs: 12_000 }
     );
@@ -312,7 +322,7 @@ export async function syncChannelNowAction(
           last_checked_at: checkedAt,
           next_recheck_at: res.nextRecheckAt,
         })
-        .eq("id", link.id as string);
+        .eq("id", link.id);
     }
   }
 
@@ -327,7 +337,21 @@ export async function syncChannelNowAction(
     .eq("id", channelId);
 
   revalidatePath(`/dashboard/channels/${channelId}`);
-  return { ok: true, message: "Channel synced and links checked." };
+
+  if (remainingPendingAfterBatch > 0) {
+    return {
+      ok: true,
+      message: `Checked ${toCheck.length} ${toCheck.length === 1 ? "link" : "links"}. ${remainingPendingAfterBatch} still queued — click Sync Now again to continue.`,
+    };
+  }
+
+  return {
+    ok: true,
+    message:
+      toCheck.length > 0
+        ? `Channel synced and all monitored links checked (${toCheck.length} checked).`
+        : "Channel synced and all monitored links checked.",
+  };
 }
 
 const SettingsSchema = z.object({

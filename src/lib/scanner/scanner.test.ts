@@ -9,6 +9,7 @@ import {
   getRegistrableDomain,
 } from "./checker";
 import { deduplicateVideoOccurrences } from "./dedup";
+import { prioritizeLinksForCheck } from "./prioritize";
 import { SsrfBlockedError, validateUrlForFetch } from "./ssrf";
 
 describe("extractor", () => {
@@ -656,6 +657,102 @@ describe("affiliate param stripping & checker heuristics", () => {
       { fetchImpl: mockFetch, dnsLookup: mockDns }
     );
     assert.equal(changed.status, "redirect_changed");
+  });
+
+  it("prioritizes pending links first, then null/oldest last_checked_at, skipping unmonitored/ignored/fixed", () => {
+    const items = [
+      {
+        id: "checked-new",
+        status: "healthy",
+        is_monitored: true,
+        is_ignored: false,
+        fixed_at: null,
+        last_checked_at: "2026-12-20T10:00:00.000Z",
+      },
+      {
+        id: "unmonitored",
+        status: "pending",
+        is_monitored: false,
+        is_ignored: false,
+        fixed_at: null,
+        last_checked_at: null,
+      },
+      {
+        id: "ignored",
+        status: "pending",
+        is_monitored: true,
+        is_ignored: true,
+        fixed_at: null,
+        last_checked_at: null,
+      },
+      {
+        id: "fixed",
+        status: "healthy",
+        is_monitored: true,
+        is_ignored: false,
+        fixed_at: "2026-12-19T00:00:00.000Z",
+        last_checked_at: null,
+      },
+      {
+        id: "checked-old",
+        status: "needs_manual_check",
+        is_monitored: true,
+        is_ignored: false,
+        fixed_at: null,
+        last_checked_at: "2026-12-18T10:00:00.000Z",
+      },
+      {
+        id: "unchecked-non-pending",
+        status: "suspect_fail",
+        is_monitored: true,
+        is_ignored: false,
+        fixed_at: null,
+        last_checked_at: null,
+      },
+      {
+        id: "pending-1",
+        status: "pending",
+        is_monitored: true,
+        is_ignored: false,
+        fixed_at: null,
+        last_checked_at: null,
+      },
+      {
+        id: "pending-2",
+        status: "pending",
+        is_monitored: true,
+        is_ignored: false,
+        fixed_at: null,
+        last_checked_at: null,
+      },
+    ];
+
+    const res = prioritizeLinksForCheck(items, 3);
+    assert.deepEqual(
+      res.batch.map((x) => x.id),
+      ["pending-1", "pending-2", "unchecked-non-pending"]
+    );
+    assert.equal(res.totalPendingBeforeRun, 2);
+    assert.equal(res.remainingPendingAfterBatch, 0);
+
+    const resCap1 = prioritizeLinksForCheck(items, 1);
+    assert.deepEqual(
+      resCap1.batch.map((x) => x.id),
+      ["pending-1"]
+    );
+    assert.equal(resCap1.remainingPendingAfterBatch, 1);
+
+    const resAll = prioritizeLinksForCheck(items, 10);
+    assert.deepEqual(
+      resAll.batch.map((x) => x.id),
+      [
+        "pending-1",
+        "pending-2",
+        "unchecked-non-pending",
+        "checked-old",
+        "checked-new",
+      ]
+    );
   });
 
   it("implements 2-stage retry (suspect_fail -> confirmed_broken) on 404", async () => {

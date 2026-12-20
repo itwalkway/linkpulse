@@ -82,8 +82,9 @@ async function handleCronMonitor(request: NextRequest) {
     .eq("is_ignored", false)
     .is("fixed_at", null)
     .or(
-      `and(status.eq.suspect_fail,next_recheck_at.lte.${nowIso}),last_checked_at.is.null,last_checked_at.lte.${sevenDaysAgoIso}`
+      `status.eq.pending,and(status.eq.suspect_fail,next_recheck_at.lte.${nowIso}),last_checked_at.is.null,last_checked_at.lte.${sevenDaysAgoIso}`
     )
+    .order("last_checked_at", { ascending: true, nullsFirst: true })
     .limit(queryParsed.data.limit);
 
   if (linkErr) {

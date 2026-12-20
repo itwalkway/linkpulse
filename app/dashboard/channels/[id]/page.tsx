@@ -162,6 +162,20 @@ async function ChannelDashboardContent({
   const activeIssues = (rawIssueLinks ?? []) as unknown as LinkQueryRow[];
 
   const monitoredCount = allSummary.filter((l) => l.is_monitored).length;
+  const healthyCount = allSummary.filter(
+    (l) =>
+      l.is_monitored &&
+      !l.is_ignored &&
+      l.fixed_at === null &&
+      l.status === "healthy"
+  ).length;
+  const pendingCount = allSummary.filter(
+    (l) =>
+      l.is_monitored &&
+      !l.is_ignored &&
+      l.fixed_at === null &&
+      l.status === "pending"
+  ).length;
   const fixedCount = allSummary.filter((l) => l.fixed_at !== null).length;
 
   const confirmedBrokenCount = activeIssues.filter(
@@ -234,10 +248,22 @@ async function ChannelDashboardContent({
       </div>
 
       {/* Overview Header */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
           <div className="text-[11px] text-zinc-500">Monitored Links</div>
           <div className="mt-1 text-xl font-bold">{monitoredCount}</div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Healthy</div>
+          <div className="mt-1 text-xl font-bold text-emerald-600">
+            {healthyCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Queued / Pending</div>
+          <div className="mt-1 text-xl font-bold text-sky-600">
+            {pendingCount}
+          </div>
         </div>
         <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
           <div className="text-[11px] text-zinc-500">Confirmed Broken</div>
