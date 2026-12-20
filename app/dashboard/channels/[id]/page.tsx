@@ -62,12 +62,54 @@ async function ChannelDashboardContent({
   } = await supabase.auth.getUser();
   if (!user) redirect("/auth/login");
 
-  const { data: channel, error: channelErr } = await supabase
-    .from("channels")
-    .select("id, title, handle, youtube_channel_id, last_synced_at")
-    .eq("id", id)
-    .eq("owner_id", user.id)
-    .maybeSingle();
+  const [
+    { data: channel, error: channelErr },
+    { data: summaryLinks, error: summaryErr },
+    { data: rawIssueLinks, error: linksErr },
+  ] = await Promise.all([
+    supabase
+      .from("channels")
+      .select("id, title, handle, youtube_channel_id, last_synced_at")
+      .eq("id", id)
+      .eq("owner_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("tracked_links")
+      .select("id, status, is_monitored, is_ignored, fixed_at")
+      .eq("channel_id", id),
+    supabase
+      .from("tracked_links")
+      .select(
+        `
+        id,
+        normalized_url,
+        vendor_domain,
+        link_category,
+        status,
+        final_url,
+        status_reason,
+        is_monitored,
+        is_ignored,
+        fixed_at,
+        video_links (
+          line_number,
+          line_snippet,
+          videos (
+            id,
+            youtube_video_id,
+            title,
+            view_count,
+            view_velocity_30d
+          )
+        )
+      `
+      )
+      .eq("channel_id", id)
+      .eq("is_monitored", true)
+      .eq("is_ignored", false)
+      .is("fixed_at", null)
+      .in("status", Array.from(ACTIVE_ISSUE_STATUSES)),
+  ]);
 
   if (channelErr) {
     console.error("[dashboard/channels/[id]] failed to load channel:", {
@@ -92,34 +134,14 @@ async function ChannelDashboardContent({
     notFound();
   }
 
-  const { data: rawLinks, error: linksErr } = await supabase
-    .from("tracked_links")
-    .select(
-      `
-      id,
-      normalized_url,
-      vendor_domain,
-      link_category,
-      status,
-      final_url,
-      status_reason,
-      is_monitored,
-      is_ignored,
-      fixed_at,
-      video_links (
-        line_number,
-        line_snippet,
-        videos (
-          id,
-          youtube_video_id,
-          title,
-          view_count,
-          view_velocity_30d
-        )
-      )
-    `
-    )
-    .eq("channel_id", id);
+  if (summaryErr) {
+    console.error("[dashboard/channels/[id]] failed to load link summary:", {
+      code: summaryErr.code,
+      message: summaryErr.message,
+      details: summaryErr.details,
+      hint: summaryErr.hint,
+    });
+  }
 
   if (linksErr) {
     console.error("[dashboard/channels/[id]] failed to load tracked_links:", {
@@ -130,18 +152,17 @@ async function ChannelDashboardContent({
     });
   }
 
-  const links = (rawLinks ?? []) as unknown as LinkQueryRow[];
+  const allSummary = (summaryLinks ?? []) as Array<{
+    id: string;
+    status: string;
+    is_monitored: boolean;
+    is_ignored: boolean;
+    fixed_at: string | null;
+  }>;
+  const activeIssues = (rawIssueLinks ?? []) as unknown as LinkQueryRow[];
 
-  const monitoredCount = links.filter((l) => l.is_monitored).length;
-  const fixedCount = links.filter((l) => l.fixed_at !== null).length;
-
-  const activeIssues = links.filter(
-    (l) =>
-      l.is_monitored &&
-      !l.is_ignored &&
-      l.fixed_at === null &&
-      ACTIVE_ISSUE_STATUSES.has(l.status)
-  );
+  const monitoredCount = allSummary.filter((l) => l.is_monitored).length;
+  const fixedCount = allSummary.filter((l) => l.fixed_at !== null).length;
 
   const confirmedBrokenCount = activeIssues.filter(
     (l) => l.status === "confirmed_broken" || l.status === "soft_404"

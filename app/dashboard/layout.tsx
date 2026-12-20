@@ -23,6 +23,7 @@ export default function DashboardLayout({
           <div className="flex items-center gap-6">
             <Link
               href="/dashboard"
+              prefetch={false}
               className="flex items-center gap-2 font-semibold tracking-tight"
             >
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-emerald-600 text-white">
@@ -33,13 +34,22 @@ export default function DashboardLayout({
 
             <nav className="flex items-center gap-4 text-sm text-zinc-600 dark:text-zinc-400">
               <Link
+                href="/"
+                prefetch={false}
+                className="hover:text-zinc-950 dark:hover:text-zinc-50"
+              >
+                Free Checker
+              </Link>
+              <Link
                 href="/dashboard"
+                prefetch={false}
                 className="hover:text-zinc-950 dark:hover:text-zinc-50"
               >
                 Channels
               </Link>
               <Link
                 href="/dashboard/settings"
+                prefetch={false}
                 className="flex items-center gap-1.5 hover:text-zinc-950 dark:hover:text-zinc-50"
               >
                 <Settings className="h-3.5 w-3.5" />

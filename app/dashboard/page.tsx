@@ -74,6 +74,7 @@ async function DashboardChannelsContent() {
             <Link
               key={ch.id as string}
               href={`/dashboard/channels/${ch.id as string}`}
+              prefetch={false}
               className="group flex items-center justify-between rounded-xl border border-zinc-200 bg-white p-5 transition hover:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-900"
             >
               <div>
