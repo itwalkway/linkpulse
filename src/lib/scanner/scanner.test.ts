@@ -10,6 +10,7 @@ import {
 } from "./checker";
 import { deduplicateVideoOccurrences } from "./dedup";
 import { prioritizeLinksForCheck } from "./prioritize";
+import { sortFixQueueItems } from "../dashboard/queue-sort";
 import { SsrfBlockedError, validateUrlForFetch } from "./ssrf";
 
 describe("extractor", () => {
@@ -133,6 +134,16 @@ describe("affiliate param stripping & checker heuristics", () => {
       "https://higgsfield.ai/"
     );
     assert.deepEqual(fprRes.droppedParams, ["fpr"]);
+
+    const partnerRes = detectParamStripping(
+      "https://n8n.io/?ps_partner_key=pk1&invite_code=inv1&gspk=gp1&utm_source=yt&utm_campaign=launch",
+      "https://n8n.io/?utm_source=yt&utm_campaign=launch"
+    );
+    assert.deepEqual(partnerRes.droppedParams, [
+      "ps_partner_key",
+      "invite_code",
+      "gspk",
+    ]);
   });
 
   it("preserves affiliate parameters when still present", () => {
@@ -751,6 +762,61 @@ describe("affiliate param stripping & checker heuristics", () => {
         "unchecked-non-pending",
         "checked-old",
         "checked-new",
+      ]
+    );
+  });
+
+  it("skips suspect_fail with future next_recheck_at and includes it once due", () => {
+    const now = Date.parse("2026-12-20T12:00:00.000Z");
+    const items = [
+      {
+        id: "future-retry",
+        status: "suspect_fail",
+        is_monitored: true,
+        is_ignored: false,
+        fixed_at: null,
+        last_checked_at: "2026-12-20T10:00:00.000Z",
+        next_recheck_at: "2026-12-20T18:00:00.000Z",
+      },
+      {
+        id: "due-retry",
+        status: "suspect_fail",
+        is_monitored: true,
+        is_ignored: false,
+        fixed_at: null,
+        last_checked_at: "2026-12-20T02:00:00.000Z",
+        next_recheck_at: "2026-12-20T10:00:00.000Z",
+      },
+    ];
+
+    const res = prioritizeLinksForCheck(items, 30, now);
+    assert.deepEqual(
+      res.batch.map((x) => x.id),
+      ["due-retry"]
+    );
+    assert.equal(res.waitingRetryCount, 1);
+  });
+
+  it("sorts Fix Queue by severity first, then views/velocity within the same tier", () => {
+    const sorted = sortFixQueueItems(
+      [
+        { status: "needs_manual_check", combinedViews: 500000, combinedVelocity30d: 9000 },
+        { status: "redirect_changed", combinedViews: 100000, combinedVelocity30d: 5000 },
+        { status: "param_dropped", combinedViews: 20000, combinedVelocity30d: 1000 },
+        { status: "confirmed_broken", combinedViews: 500, combinedVelocity30d: 10 },
+        { status: "suspect_fail", combinedViews: 1500, combinedVelocity30d: 50 },
+      ],
+      "views"
+    );
+
+    assert.deepEqual(
+      sorted.map((s) => s.status),
+      [
+        "suspect_fail",
+        "confirmed_broken",
+        "param_dropped",
+        "redirect_changed",
+        "needs_manual_check",
       ]
     );
   });

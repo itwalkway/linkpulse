@@ -41,6 +41,8 @@ export function SiteHeader() {
 }
 
 export function SiteFooter() {
+  const supportEmail = process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || null;
+
   return (
     <footer className="mt-auto border-t border-zinc-200/80 bg-zinc-50/70 py-8 text-sm text-zinc-600 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
       <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -69,6 +71,26 @@ export function SiteFooter() {
           >
             LinkPulse vs TubeBuddy
           </Link>
+          <Link
+            href="/privacy"
+            className="hover:text-zinc-950 dark:hover:text-zinc-50"
+          >
+            Privacy
+          </Link>
+          <Link
+            href="/terms"
+            className="hover:text-zinc-950 dark:hover:text-zinc-50"
+          >
+            Terms
+          </Link>
+          {supportEmail ? (
+            <a
+              href={`mailto:${supportEmail}`}
+              className="hover:text-zinc-950 dark:hover:text-zinc-50"
+            >
+              Support
+            </a>
+          ) : null}
         </div>
       </div>
     </footer>

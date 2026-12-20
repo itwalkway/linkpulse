@@ -18,20 +18,28 @@ import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 
 const SYNC_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
 
+export interface DashboardActionResult {
+  ok: boolean;
+  error?: string;
+}
+
 export async function signOutAction() {
   const supabase = await createSupabaseServerClient();
   await supabase.auth.signOut();
   redirect("/auth/login");
 }
 
-export async function markLinkFixedAction(linkId: string, channelId: string) {
+export async function markLinkFixedAction(
+  linkId: string,
+  channelId: string
+): Promise<DashboardActionResult> {
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) throw new Error("Unauthorized");
+  if (!user) return { ok: false, error: "Unauthorized" };
 
-  await supabase
+  const { error } = await supabase
     .from("tracked_links")
     .update({
       fixed_at: new Date().toISOString(),
@@ -42,17 +50,29 @@ export async function markLinkFixedAction(linkId: string, channelId: string) {
     .eq("id", linkId)
     .eq("channel_id", channelId);
 
+  if (error) {
+    console.error("[dashboard/actions] markLinkFixed failed:", {
+      code: error.code,
+      message: error.message,
+    });
+    return { ok: false, error: "Failed to mark link as fixed." };
+  }
+
   revalidatePath(`/dashboard/channels/${channelId}`);
+  return { ok: true };
 }
 
-export async function ignoreLinkAction(linkId: string, channelId: string) {
+export async function ignoreLinkAction(
+  linkId: string,
+  channelId: string
+): Promise<DashboardActionResult> {
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) throw new Error("Unauthorized");
+  if (!user) return { ok: false, error: "Unauthorized" };
 
-  await supabase
+  const { error } = await supabase
     .from("tracked_links")
     .update({
       is_ignored: true,
@@ -61,30 +81,82 @@ export async function ignoreLinkAction(linkId: string, channelId: string) {
     .eq("id", linkId)
     .eq("channel_id", channelId);
 
+  if (error) {
+    console.error("[dashboard/actions] ignoreLink failed:", {
+      code: error.code,
+      message: error.message,
+    });
+    return { ok: false, error: "Failed to ignore link." };
+  }
+
   revalidatePath(`/dashboard/channels/${channelId}`);
+  return { ok: true };
 }
 
 export async function whitelistDomainAction(
   channelId: string,
   vendorDomain: string
-) {
+): Promise<DashboardActionResult> {
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) throw new Error("Unauthorized");
+  if (!user) return { ok: false, error: "Unauthorized" };
 
-  await supabase
+  // Only mute noisy manual-check / redirect-change alerts for this domain;
+  // keep real 404/broken/param-drop monitoring active.
+  const { error } = await supabase
     .from("tracked_links")
     .update({
-      is_monitored: false,
       is_ignored: true,
       next_recheck_at: null,
     })
     .eq("channel_id", channelId)
-    .eq("vendor_domain", vendorDomain);
+    .eq("vendor_domain", vendorDomain)
+    .in("status", ["needs_manual_check", "redirect_changed"]);
+
+  if (error) {
+    console.error("[dashboard/actions] whitelistDomain failed:", {
+      code: error.code,
+      message: error.message,
+    });
+    return { ok: false, error: "Failed to mute domain alerts." };
+  }
 
   revalidatePath(`/dashboard/channels/${channelId}`);
+  return { ok: true };
+}
+
+export async function restoreLinkAction(
+  linkId: string,
+  channelId: string
+): Promise<DashboardActionResult> {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Unauthorized" };
+
+  const { error } = await supabase
+    .from("tracked_links")
+    .update({
+      fixed_at: null,
+      is_ignored: false,
+      is_monitored: true,
+    })
+    .eq("id", linkId)
+    .eq("channel_id", channelId);
+
+  if (error) {
+    console.error("[dashboard/actions] restoreLink failed:", {
+      code: error.code,
+      message: error.message,
+    });
+    return { ok: false, error: "Failed to restore link." };
+  }
+
+  revalidatePath(`/dashboard/channels/${channelId}`);
+  return { ok: true };
 }
 
 export async function syncChannelNowAction(
@@ -240,7 +312,7 @@ export async function syncChannelNowAction(
   const { data: allLinks } = await supabase
     .from("tracked_links")
     .select(
-      "id, normalized_url, link_category, fail_streak, final_url, status, is_monitored, is_ignored, fixed_at, last_checked_at"
+      "id, normalized_url, link_category, fail_streak, final_url, status, is_monitored, is_ignored, fixed_at, last_checked_at, next_recheck_at"
     )
     .eq("channel_id", channelId);
 
@@ -285,11 +357,13 @@ export async function syncChannelNowAction(
     is_ignored: boolean;
     fixed_at: string | null;
     last_checked_at: string | null;
+    next_recheck_at: string | null;
   }>;
 
   const {
     batch: toCheck,
     remainingPendingAfterBatch,
+    waitingRetryCount,
   } = prioritizeLinksForCheck(typedLinks, 30);
 
   if (toCheck.length > 0) {
@@ -338,10 +412,15 @@ export async function syncChannelNowAction(
 
   revalidatePath(`/dashboard/channels/${channelId}`);
 
+  const retryNote =
+    waitingRetryCount > 0
+      ? ` ${waitingRetryCount} suspect ${waitingRetryCount === 1 ? "link" : "links"} waiting for retry window.`
+      : "";
+
   if (remainingPendingAfterBatch > 0) {
     return {
       ok: true,
-      message: `Checked ${toCheck.length} ${toCheck.length === 1 ? "link" : "links"}. ${remainingPendingAfterBatch} still queued — click Sync Now again to continue.`,
+      message: `Checked ${toCheck.length} ${toCheck.length === 1 ? "link" : "links"}. ${remainingPendingAfterBatch} still queued — click Sync Now again to continue.${retryNote}`,
     };
   }
 
@@ -349,8 +428,8 @@ export async function syncChannelNowAction(
     ok: true,
     message:
       toCheck.length > 0
-        ? `Channel synced and all monitored links checked (${toCheck.length} checked).`
-        : "Channel synced and all monitored links checked.",
+        ? `Channel synced and all due monitored links checked (${toCheck.length} checked).${retryNote}`
+        : `Channel synced and all due monitored links checked.${retryNote}`,
   };
 }
 

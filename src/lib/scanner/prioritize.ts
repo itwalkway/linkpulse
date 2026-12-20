@@ -4,6 +4,7 @@ export interface PrioritizableLink {
   is_ignored: boolean;
   fixed_at?: string | null;
   last_checked_at?: string | null;
+  next_recheck_at?: string | null;
 }
 
 export interface PrioritizedLinkBatch<T extends PrioritizableLink> {
@@ -11,27 +12,44 @@ export interface PrioritizedLinkBatch<T extends PrioritizableLink> {
   totalEligible: number;
   totalPendingBeforeRun: number;
   remainingPendingAfterBatch: number;
+  waitingRetryCount: number;
 }
 
 /**
  * Filter and sort monitored links so `pending` links run first, followed by
  * unchecked (`last_checked_at == null`) and oldest-checked links ascending.
+ * Skips `suspect_fail` rows whose `next_recheck_at` is still in the future.
  */
 export function prioritizeLinksForCheck<T extends PrioritizableLink>(
   links: T[],
-  limit = 30
+  limit = 30,
+  nowMs: number = Date.now()
 ): PrioritizedLinkBatch<T> {
   const safeLimit = Math.max(0, limit);
+  let waitingRetryCount = 0;
 
   const eligible = links
     .map((link, index) => ({ link, index }))
-    .filter(
-      ({ link }) =>
-        link.is_monitored &&
-        !link.is_ignored &&
-        (link.fixed_at === null || link.fixed_at === undefined) &&
-        link.status !== "format_typo"
-    );
+    .filter(({ link }) => {
+      if (
+        !link.is_monitored ||
+        link.is_ignored ||
+        (link.fixed_at !== null && link.fixed_at !== undefined) ||
+        link.status === "format_typo"
+      ) {
+        return false;
+      }
+
+      if (link.status === "suspect_fail" && link.next_recheck_at) {
+        const recheckMs = new Date(link.next_recheck_at).getTime();
+        if (Number.isFinite(recheckMs) && recheckMs > nowMs) {
+          waitingRetryCount += 1;
+          return false;
+        }
+      }
+
+      return true;
+    });
 
   eligible.sort((a, b) => {
     const aPending = a.link.status === "pending" ? 0 : 1;
@@ -68,5 +86,6 @@ export function prioritizeLinksForCheck<T extends PrioritizableLink>(
       0,
       totalPendingBeforeRun - pendingInBatch
     ),
+    waitingRetryCount,
   };
 }

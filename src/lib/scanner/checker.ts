@@ -61,6 +61,11 @@ const TRACKED_AFFILIATE_PARAMS = [
   "fpr",
   "tag",
   "utm_source",
+  "ps_partner_key",
+  "aff_id",
+  "offer_id",
+  "invite_code",
+  "gspk",
 ] as const;
 
 const BROWSER_USER_AGENT =

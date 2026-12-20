@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { ArrowLeft } from "lucide-react";
 import {
   PriorityFixQueue,
+  type ArchivedLinkItem,
   type FixQueueItem,
 } from "@/src/components/dashboard/fix-queue";
 import { SyncChannelButton } from "@/src/components/dashboard/sync-button";
@@ -75,7 +76,9 @@ async function ChannelDashboardContent({
       .maybeSingle(),
     supabase
       .from("tracked_links")
-      .select("id, status, is_monitored, is_ignored, fixed_at")
+      .select(
+        "id, normalized_url, vendor_domain, status, is_monitored, is_ignored, fixed_at"
+      )
       .eq("channel_id", id),
     supabase
       .from("tracked_links")
@@ -154,6 +157,8 @@ async function ChannelDashboardContent({
 
   const allSummary = (summaryLinks ?? []) as Array<{
     id: string;
+    normalized_url: string;
+    vendor_domain: string;
     status: string;
     is_monitored: boolean;
     is_ignored: boolean;
@@ -176,7 +181,25 @@ async function ChannelDashboardContent({
       l.fixed_at === null &&
       l.status === "pending"
   ).length;
+  const suspectFailCount = allSummary.filter(
+    (l) =>
+      l.is_monitored &&
+      !l.is_ignored &&
+      l.fixed_at === null &&
+      l.status === "suspect_fail"
+  ).length;
   const fixedCount = allSummary.filter((l) => l.fixed_at !== null).length;
+
+  const archivedLinks: ArchivedLinkItem[] = allSummary
+    .filter((l) => l.fixed_at !== null || l.is_ignored)
+    .map((l) => ({
+      id: l.id,
+      normalizedUrl: l.normalized_url,
+      vendorDomain: l.vendor_domain,
+      status: l.status,
+      isFixed: l.fixed_at !== null,
+      isIgnored: l.is_ignored,
+    }));
 
   const confirmedBrokenCount = activeIssues.filter(
     (l) => l.status === "confirmed_broken" || l.status === "soft_404"
@@ -272,6 +295,12 @@ async function ChannelDashboardContent({
           </div>
         </div>
         <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-[11px] text-zinc-500">Suspect Fail</div>
+          <div className="mt-1 text-xl font-bold text-rose-600">
+            {suspectFailCount}
+          </div>
+        </div>
+        <div className="rounded-lg border border-zinc-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-zinc-900">
           <div className="text-[11px] text-zinc-500">Redirect / Param</div>
           <div className="mt-1 text-xl font-bold text-amber-600">
             {redirectParamCount}
@@ -303,7 +332,11 @@ async function ChannelDashboardContent({
         </div>
       </div>
 
-      <PriorityFixQueue channelId={id} items={queueItems} />
+      <PriorityFixQueue
+        channelId={id}
+        items={queueItems}
+        archivedLinks={archivedLinks}
+      />
     </div>
   );
 }

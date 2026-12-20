@@ -9,14 +9,27 @@ import {
   ExternalLink,
   EyeOff,
   Link2,
+  RotateCcw,
   ShieldCheck,
 } from "lucide-react";
+import { sortFixQueueItems } from "@/src/lib/dashboard/queue-sort";
 import type { DeduplicatedVideoEntry } from "@/src/lib/scanner/dedup";
 import {
   ignoreLinkAction,
   markLinkFixedAction,
+  restoreLinkAction,
   whitelistDomainAction,
+  type DashboardActionResult,
 } from "@/app/dashboard/actions";
+
+export interface ArchivedLinkItem {
+  id: string;
+  normalizedUrl: string;
+  vendorDomain: string;
+  status: string;
+  isFixed: boolean;
+  isIgnored: boolean;
+}
 
 export interface FixQueueItem {
   id: string;
@@ -79,13 +92,16 @@ const BADGE_MAP: Record<string, { label: string; className: string }> = {
 export function PriorityFixQueue({
   channelId,
   items,
+  archivedLinks = [],
 }: {
   channelId: string;
   items: FixQueueItem[];
+  archivedLinks?: ArchivedLinkItem[];
 }) {
   const [ctrPercent, setCtrPercent] = useState(1.5);
   const [sortBy, setSortBy] = useState<"views" | "velocity">("views");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [actionError, setActionError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const totalAffectedVelocity = items.reduce(
@@ -96,12 +112,17 @@ export function PriorityFixQueue({
     (totalAffectedVelocity * ctrPercent) / 100
   );
 
-  const sortedItems = [...items].sort((a, b) => {
-    if (sortBy === "velocity") {
-      return b.combinedVelocity30d - a.combinedVelocity30d;
-    }
-    return b.combinedViews - a.combinedViews;
-  });
+  const sortedItems = sortFixQueueItems(items, sortBy);
+
+  function runAction(fn: () => Promise<DashboardActionResult>) {
+    setActionError(null);
+    startTransition(async () => {
+      const res = await fn();
+      if (!res.ok) {
+        setActionError(res.error ?? "Action failed. Please try again.");
+      }
+    });
+  }
 
   function toggleExpand(id: string) {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -165,7 +186,7 @@ export function PriorityFixQueue({
         </h2>
 
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-zinc-500">Sort by Impact:</span>
+          <span className="text-zinc-500">Sort within severity:</span>
           <button
             type="button"
             onClick={() => setSortBy("views")}
@@ -190,6 +211,15 @@ export function PriorityFixQueue({
           </button>
         </div>
       </div>
+
+      {actionError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          {actionError}
+        </div>
+      ) : null}
 
       {/* Empty State */}
       {sortedItems.length === 0 ? (
@@ -261,9 +291,7 @@ export function PriorityFixQueue({
                       type="button"
                       disabled={isPending}
                       onClick={() =>
-                        startTransition(() =>
-                          markLinkFixedAction(item.id, channelId)
-                        )
+                        runAction(() => markLinkFixedAction(item.id, channelId))
                       }
                       className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
                     >
@@ -274,9 +302,7 @@ export function PriorityFixQueue({
                       type="button"
                       disabled={isPending}
                       onClick={() =>
-                        startTransition(() =>
-                          ignoreLinkAction(item.id, channelId)
-                        )
+                        runAction(() => ignoreLinkAction(item.id, channelId))
                       }
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                     >
@@ -286,15 +312,16 @@ export function PriorityFixQueue({
                     <button
                       type="button"
                       disabled={isPending}
+                      title="Suppresses redirect & manual-check alerts for this domain; 404/broken link checks remain active"
                       onClick={() =>
-                        startTransition(() =>
+                        runAction(() =>
                           whitelistDomainAction(channelId, item.vendorDomain)
                         )
                       }
                       className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                     >
                       <ShieldCheck className="h-3.5 w-3.5" />
-                      Whitelist {item.vendorDomain}
+                      Mute {item.vendorDomain}
                     </button>
                   </div>
                 </div>
@@ -343,6 +370,51 @@ export function PriorityFixQueue({
           })}
         </div>
       )}
+
+      {/* Fixed / Ignored Links with Restore */}
+      {archivedLinks.length > 0 ? (
+        <details className="group rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+            <span className="flex items-center gap-2">
+              <ChevronRight className="h-4 w-4 text-zinc-400 transition-transform group-open:rotate-90" />
+              Fixed / Ignored Links ({archivedLinks.length})
+            </span>
+            <span className="text-xs font-normal text-zinc-500">
+              Restore to resume active alerts
+            </span>
+          </summary>
+
+          <div className="divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800 dark:border-zinc-800">
+            {archivedLinks.map((link) => (
+              <div
+                key={link.id}
+                className="flex flex-col justify-between gap-3 px-5 py-3 sm:flex-row sm:items-center"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="break-all [overflow-wrap:anywhere] font-mono text-xs text-zinc-900 dark:text-zinc-100">
+                    {link.normalizedUrl}
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    {link.isFixed ? "Marked Fixed" : "Ignored / Muted"} ·{" "}
+                    {link.vendorDomain}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isPending}
+                  onClick={() =>
+                    runAction(() => restoreLinkAction(link.id, channelId))
+                  }
+                  className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 sm:self-center dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Restore
+                </button>
+              </div>
+            ))}
+          </div>
+        </details>
+      ) : null}
     </div>
   );
 }

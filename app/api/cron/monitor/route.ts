@@ -17,6 +17,19 @@ const ALERT_STATUSES = new Set([
   "special_rot",
 ]);
 
+function getIsoWeekKey(date: Date): string {
+  const utc = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+  );
+  const dayNum = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(
+    ((utc.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7
+  );
+  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
 function isAuthorizedCron(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
@@ -148,21 +161,34 @@ async function handleCronMonitor(request: NextRequest) {
   }
 
   let alertsSent = 0;
-  const resendKey = process.env.RESEND_API_KEY;
-  const emailFrom = process.env.EMAIL_FROM || "LinkPulse <alerts@example.com>";
+  let digestsSent = 0;
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const emailFrom = process.env.EMAIL_FROM?.trim();
+  const emailConfigured = Boolean(resendKey && emailFrom);
   const resend = resendKey ? new Resend(resendKey) : null;
 
-  if (resend && newlyAlertableByChannel.size > 0) {
+  if (!emailConfigured) {
+    return NextResponse.json({
+      ok: true,
+      checkedLinks: linksToProcess.length,
+      alertsSent: 0,
+      digestsSent: 0,
+      skipped: true,
+      reason: "RESEND_API_KEY or EMAIL_FROM is not configured.",
+    });
+  }
+
+  if (resend && emailFrom) {
     const dayKey = nowIso.slice(0, 10);
+    const weekKey = getIsoWeekKey(new Date());
 
     for (const ch of channelList) {
       const chId = ch.id as string;
       const issues = newlyAlertableByChannel.get(chId);
-      if (!issues || issues.length === 0) continue;
 
       const { data: profile } = await supabase
         .from("profiles")
-        .select("email, notification_email")
+        .select("email, notification_email, weekly_digest_enabled")
         .eq("id", ch.owner_id as string)
         .maybeSingle();
 
@@ -171,33 +197,74 @@ async function handleCronMonitor(request: NextRequest) {
         (profile?.email as string | null);
       if (!recipient) continue;
 
-      const dedupKey = `broken:${chId}:${dayKey}:${issues.map((x) => x.id).sort().join(",")}`;
-      const { error: dedupErr } = await supabase.from("alert_logs").insert({
-        channel_id: chId,
-        alert_type: "broken_links",
-        dedup_key: dedupKey,
-        payload: { count: issues.length },
-      });
+      if (issues && issues.length > 0) {
+        const dedupKey = `broken:${chId}:${dayKey}:${issues.map((x) => x.id).sort().join(",")}`;
+        const { error: dedupErr } = await supabase.from("alert_logs").insert({
+          channel_id: chId,
+          alert_type: "broken_links",
+          dedup_key: dedupKey,
+          payload: { count: issues.length },
+        });
 
-      if (dedupErr) {
-        // Already alerted today for this exact issue set
+        if (dedupErr) {
+          continue;
+        }
+
+        const lines = issues
+          .map(
+            (x) =>
+              `• [${x.status}] ${x.url}${x.reason ? ` (${x.reason})` : ""}`
+          )
+          .join("\n");
+
+        await resend.emails
+          .send({
+            from: emailFrom,
+            to: recipient,
+            subject: `LinkPulse Alert: ${issues.length} link issue(s) on ${(ch.title as string) || "your channel"}`,
+            text: `LinkPulse detected ${issues.length} link issue(s) during scheduled monitoring:\n\n${lines}\n\nOpen your LinkPulse dashboard to inspect affected videos and YouTube Studio edit links.`,
+          })
+          .catch(() => undefined);
+
+        alertsSent += 1;
         continue;
       }
 
-      const lines = issues
-        .map((x) => `• [${x.status}] ${x.url}${x.reason ? ` (${x.reason})` : ""}`)
-        .join("\n");
+      // Weekly All-Clear digest if enabled and zero active confirmed issues
+      if (profile?.weekly_digest_enabled !== false) {
+        const { count: activeBrokenCount } = await supabase
+          .from("tracked_links")
+          .select("id", { count: "exact", head: true })
+          .eq("channel_id", chId)
+          .eq("is_monitored", true)
+          .eq("is_ignored", false)
+          .is("fixed_at", null)
+          .in("status", Array.from(ALERT_STATUSES));
 
-      await resend.emails
-        .send({
-          from: emailFrom,
-          to: recipient,
-          subject: `LinkPulse Alert: ${issues.length} link issue(s) on ${(ch.title as string) || "your channel"}`,
-          text: `LinkPulse detected ${issues.length} link issue(s) during scheduled monitoring:\n\n${lines}\n\nOpen your LinkPulse dashboard to inspect affected videos and YouTube Studio edit links.`,
-        })
-        .catch(() => undefined);
+        if ((activeBrokenCount ?? 0) === 0) {
+          const digestDedupKey = `allclear:${chId}:${weekKey}`;
+          const { error: digestDedupErr } = await supabase
+            .from("alert_logs")
+            .insert({
+              channel_id: chId,
+              alert_type: "weekly_all_clear",
+              dedup_key: digestDedupKey,
+              payload: { week: weekKey },
+            });
 
-      alertsSent += 1;
+          if (!digestDedupErr) {
+            await resend.emails
+              .send({
+                from: emailFrom,
+                to: recipient,
+                subject: `LinkPulse Weekly All-Clear: ${(ch.title as string) || "Your channel"} (${weekKey})`,
+                text: `All monitored links on ${(ch.title as string) || "your channel"} are healthy with zero confirmed broken or param-stripped links this week (${weekKey}).`,
+              })
+              .catch(() => undefined);
+            digestsSent += 1;
+          }
+        }
+      }
     }
   }
 
@@ -205,6 +272,7 @@ async function handleCronMonitor(request: NextRequest) {
     ok: true,
     checkedLinks: linksToProcess.length,
     alertsSent,
+    digestsSent,
   });
 }
 
