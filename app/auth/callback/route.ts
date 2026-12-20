@@ -28,8 +28,12 @@ export async function GET(request: NextRequest) {
             return NextResponse.redirect(
               `${origin}/dashboard/channels/${claimId}`
             );
-          } catch {
-            // Fall through to dashboard if claim fails or was already claimed
+          } catch (claimErr) {
+            console.error("[auth/callback] claimAnonymousChannel failed:", {
+              channelId: claimId,
+              message:
+                claimErr instanceof Error ? claimErr.message : "Unknown error",
+            });
           }
         }
       }

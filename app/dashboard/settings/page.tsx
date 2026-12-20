@@ -13,17 +13,35 @@ async function SettingsContent() {
     redirect("/auth/login");
   }
 
-  const { data: profile } = await supabase
+  const { data: profile, error: profileErr } = await supabase
     .from("profiles")
     .select("email, notification_email, weekly_digest_enabled")
     .eq("id", user.id)
     .maybeSingle();
 
-  const { data: channels } = await supabase
+  if (profileErr) {
+    console.error("[dashboard/settings] failed to load profile:", {
+      code: profileErr.code,
+      message: profileErr.message,
+      details: profileErr.details,
+      hint: profileErr.hint,
+    });
+  }
+
+  const { data: channels, error: channelsErr } = await supabase
     .from("channels")
     .select("id, title, handle, youtube_channel_id")
     .eq("owner_id", user.id)
     .order("created_at", { ascending: false });
+
+  if (channelsErr) {
+    console.error("[dashboard/settings] failed to load channels:", {
+      code: channelsErr.code,
+      message: channelsErr.message,
+      details: channelsErr.details,
+      hint: channelsErr.hint,
+    });
+  }
 
   const initialEmail =
     (profile?.notification_email as string | null) ??

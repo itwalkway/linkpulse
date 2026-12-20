@@ -4,7 +4,7 @@
 
 Use this phase for zero-cost validation on a temporary `*.vercel.app` URL with **no custom domain**, **no live Resend domain**, and **no payment gateway**.
 
-- [ ] **Supabase SQL Migrations:** Run [0001_init.sql](supabase/migrations/0001_init.sql), [0002_rls_and_indexes.sql](supabase/migrations/0002_rls_and_indexes.sql), and [0003_profile_settings.sql](supabase/migrations/0003_profile_settings.sql) in order in Supabase SQL Editor.
+- [ ] **Supabase SQL Migrations:** Run [0001_init.sql](supabase/migrations/0001_init.sql), [0002_rls_and_indexes.sql](supabase/migrations/0002_rls_and_indexes.sql), [0003_profile_settings.sql](supabase/migrations/0003_profile_settings.sql), and [0004_authenticated_grants.sql](supabase/migrations/0004_authenticated_grants.sql) in order in Supabase SQL Editor.
 - [ ] **Vercel Environment Variables:** Set the following in Vercel Project Settings → Environment Variables (Preview & Production):
   - `NEXT_PUBLIC_APP_URL` = your temporary `https://<project>.vercel.app` URL
   - `NEXT_PUBLIC_ALLOW_INDEXING` = `false` (keeps `robots.txt` disallowing `/` and `X-Robots-Tag: noindex, nofollow` active)

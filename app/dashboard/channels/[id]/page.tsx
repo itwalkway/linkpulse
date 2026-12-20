@@ -60,18 +60,37 @@ async function ChannelDashboardContent({
   } = await supabase.auth.getUser();
   if (!user) redirect("/auth/login");
 
-  const { data: channel } = await supabase
+  const { data: channel, error: channelErr } = await supabase
     .from("channels")
     .select("id, title, handle, youtube_channel_id, last_synced_at")
     .eq("id", id)
     .eq("owner_id", user.id)
     .maybeSingle();
 
+  if (channelErr) {
+    console.error("[dashboard/channels/[id]] failed to load channel:", {
+      code: channelErr.code,
+      message: channelErr.message,
+      details: channelErr.details,
+      hint: channelErr.hint,
+    });
+    return (
+      <div
+        role="alert"
+        className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+      >
+        Unable to load channel ({channelErr.code ?? "DB_ERROR"}). Ensure all
+        Supabase migrations (including authenticated table grants) have been
+        applied.
+      </div>
+    );
+  }
+
   if (!channel) {
     notFound();
   }
 
-  const { data: rawLinks } = await supabase
+  const { data: rawLinks, error: linksErr } = await supabase
     .from("tracked_links")
     .select(
       `
@@ -99,6 +118,15 @@ async function ChannelDashboardContent({
     `
     )
     .eq("channel_id", id);
+
+  if (linksErr) {
+    console.error("[dashboard/channels/[id]] failed to load tracked_links:", {
+      code: linksErr.code,
+      message: linksErr.message,
+      details: linksErr.details,
+      hint: linksErr.hint,
+    });
+  }
 
   const links = (rawLinks ?? []) as unknown as LinkQueryRow[];
 

@@ -15,11 +15,20 @@ async function DashboardChannelsContent() {
     redirect("/auth/login");
   }
 
-  const { data: channels } = await supabase
+  const { data: channels, error: channelsErr } = await supabase
     .from("channels")
     .select("id, title, handle, youtube_channel_id, last_synced_at")
     .eq("owner_id", user.id)
     .order("created_at", { ascending: false });
+
+  if (channelsErr) {
+    console.error("[dashboard] failed to load channels:", {
+      code: channelsErr.code,
+      message: channelsErr.message,
+      details: channelsErr.details,
+      hint: channelsErr.hint,
+    });
+  }
 
   const list = channels ?? [];
 
@@ -36,7 +45,16 @@ async function DashboardChannelsContent() {
         </div>
       </div>
 
-      {list.length === 0 ? (
+      {channelsErr ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          Unable to load your saved channels ({channelsErr.code ?? "DB_ERROR"}).
+          Ensure all Supabase migrations (including authenticated table grants)
+          have been applied.
+        </div>
+      ) : list.length === 0 ? (
         <div className="rounded-xl border border-zinc-200 bg-white p-8 dark:border-zinc-800 dark:bg-zinc-900">
           <div className="max-w-xl space-y-4">
             <Tv className="h-8 w-8 text-emerald-600" />
