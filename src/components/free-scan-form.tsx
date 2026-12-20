@@ -1,9 +1,19 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  isAbortError,
+  shouldResetScanOnPageShow,
+} from "@/src/lib/scan-form-state";
 
 interface FreeScanFormProps {
   placeholder?: string;
@@ -15,12 +25,54 @@ export function FreeScanForm({
   buttonLabel = "Scan Last 50 Videos Free",
 }: FreeScanFormProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [channelInput, setChannelInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  const [loadingPathname, setLoadingPathname] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const isLoading = loadingPathname === pathname;
+
+  const isSubmittingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const resetScanState = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    isSubmittingRef.current = false;
+    setLoadingPathname(null);
+  }, []);
+
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (shouldResetScanOnPageShow(event.persisted, isSubmittingRef.current)) {
+        resetScanState();
+      }
+    };
+
+    const handlePopState = () => {
+      resetScanState();
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener("popstate", handlePopState);
+
+    return () => {
+      window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener("popstate", handlePopState);
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      isSubmittingRef.current = false;
+    };
+  }, [resetScanState]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSubmittingRef.current) return;
+
     const trimmed = channelInput.trim();
     if (!trimmed) {
       setError("Enter a YouTube channel URL, @handle, or UC... channel ID.");
@@ -28,13 +80,18 @@ export function FreeScanForm({
     }
 
     setError(null);
-    setIsLoading(true);
+    isSubmittingRef.current = true;
+    setLoadingPathname(pathname);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       const response = await fetch("/api/scan/free", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ channelInput: trimmed }),
+        signal: controller.signal,
       });
 
       const data = (await response.json().catch(() => null)) as {
@@ -44,14 +101,23 @@ export function FreeScanForm({
 
       if (!response.ok || !data?.scanUrl) {
         setError(data?.error ?? "Unable to scan channel. Please try again.");
-        setIsLoading(false);
+        isSubmittingRef.current = false;
+        abortControllerRef.current = null;
+        setLoadingPathname(null);
         return;
       }
 
+      abortControllerRef.current = null;
+      isSubmittingRef.current = false;
       router.push(data.scanUrl);
-    } catch {
+    } catch (err) {
+      if (isAbortError(err)) {
+        return;
+      }
       setError("Network error while starting the scan. Please try again.");
-      setIsLoading(false);
+      isSubmittingRef.current = false;
+      abortControllerRef.current = null;
+      setLoadingPathname(null);
     }
   }
 
