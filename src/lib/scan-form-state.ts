@@ -4,9 +4,16 @@
 
 export function shouldResetScanOnPageShow(
   persisted: boolean,
-  isSubmitting: boolean
+  hasActiveFetch: boolean
 ): boolean {
-  return persisted || isSubmitting;
+  return persisted || !hasActiveFetch;
+}
+
+export function shouldResetOnVisibilityChange(
+  visibilityState: string,
+  hasActiveFetch: boolean
+): boolean {
+  return visibilityState === "visible" && !hasActiveFetch;
 }
 
 export function isAbortError(err: unknown): boolean {

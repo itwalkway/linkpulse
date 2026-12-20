@@ -7,11 +7,11 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   isAbortError,
+  shouldResetOnVisibilityChange,
   shouldResetScanOnPageShow,
 } from "@/src/lib/scan-form-state";
 
@@ -24,13 +24,9 @@ export function FreeScanForm({
   placeholder = "https://youtube.com/@mkbhd or @handle",
   buttonLabel = "Scan Last 50 Videos Free",
 }: FreeScanFormProps) {
-  const router = useRouter();
-  const pathname = usePathname();
   const [channelInput, setChannelInput] = useState("");
-  const [loadingPathname, setLoadingPathname] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const isLoading = loadingPathname === pathname;
 
   const isSubmittingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -41,12 +37,28 @@ export function FreeScanForm({
       abortControllerRef.current = null;
     }
     isSubmittingRef.current = false;
-    setLoadingPathname(null);
+    setIsLoading(false);
   }, []);
 
   useEffect(() => {
+    // Re-activation / mount safety: clear any preserved loading state if no fetch is active
+    const reactivationTimer = window.setTimeout(() => {
+      if (!abortControllerRef.current) {
+        resetScanState();
+      }
+    }, 0);
+
+    const handlePageHide = () => {
+      resetScanState();
+    };
+
     const handlePageShow = (event: PageTransitionEvent) => {
-      if (shouldResetScanOnPageShow(event.persisted, isSubmittingRef.current)) {
+      if (
+        shouldResetScanOnPageShow(
+          event.persisted,
+          abortControllerRef.current !== null
+        )
+      ) {
         resetScanState();
       }
     };
@@ -55,23 +67,35 @@ export function FreeScanForm({
       resetScanState();
     };
 
+    const handleVisibilityChange = () => {
+      if (
+        shouldResetOnVisibilityChange(
+          document.visibilityState,
+          abortControllerRef.current !== null
+        )
+      ) {
+        resetScanState();
+      }
+    };
+
+    window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("pageshow", handlePageShow);
     window.addEventListener("popstate", handlePopState);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
+      window.clearTimeout(reactivationTimer);
+      window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("pageshow", handlePageShow);
       window.removeEventListener("popstate", handlePopState);
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
-      }
-      isSubmittingRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      resetScanState();
     };
   }, [resetScanState]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isSubmittingRef.current) return;
+    if (isSubmittingRef.current || abortControllerRef.current) return;
 
     const trimmed = channelInput.trim();
     if (!trimmed) {
@@ -81,7 +105,7 @@ export function FreeScanForm({
 
     setError(null);
     isSubmittingRef.current = true;
-    setLoadingPathname(pathname);
+    setIsLoading(true);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -103,13 +127,14 @@ export function FreeScanForm({
         setError(data?.error ?? "Unable to scan channel. Please try again.");
         isSubmittingRef.current = false;
         abortControllerRef.current = null;
-        setLoadingPathname(null);
+        setIsLoading(false);
         return;
       }
 
       abortControllerRef.current = null;
       isSubmittingRef.current = false;
-      router.push(data.scanUrl);
+      setIsLoading(false);
+      window.location.assign(data.scanUrl);
     } catch (err) {
       if (isAbortError(err)) {
         return;
@@ -117,7 +142,7 @@ export function FreeScanForm({
       setError("Network error while starting the scan. Please try again.");
       isSubmittingRef.current = false;
       abortControllerRef.current = null;
-      setLoadingPathname(null);
+      setIsLoading(false);
     }
   }
 
