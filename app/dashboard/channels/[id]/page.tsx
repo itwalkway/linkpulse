@@ -2,12 +2,13 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Download } from "lucide-react";
 import {
   PriorityFixQueue,
   type ArchivedLinkItem,
   type FixQueueItem,
 } from "@/src/components/dashboard/fix-queue";
+import { ShareReportButton } from "@/src/components/dashboard/share-button";
 import { SyncChannelButton } from "@/src/components/dashboard/sync-button";
 import { deduplicateVideoOccurrences } from "@/src/lib/scanner/dedup";
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
@@ -67,6 +68,7 @@ async function ChannelDashboardContent({
     { data: channel, error: channelErr },
     { data: summaryLinks, error: summaryErr },
     { data: rawIssueLinks, error: linksErr },
+    { data: activeShareRow },
   ] = await Promise.all([
     supabase
       .from("channels")
@@ -112,6 +114,13 @@ async function ChannelDashboardContent({
       .eq("is_ignored", false)
       .is("fixed_at", null)
       .in("status", Array.from(ACTIVE_ISSUE_STATUSES)),
+    supabase
+      .from("channel_share_links")
+      .select("id")
+      .eq("channel_id", id)
+      .is("revoked_at", null)
+      .limit(1)
+      .maybeSingle(),
   ]);
 
   if (channelErr) {
@@ -267,7 +276,20 @@ async function ChannelDashboardContent({
           ) : null}
         </div>
 
-        <SyncChannelButton channelId={id} />
+        <div className="flex flex-wrap items-start gap-2 sm:items-center">
+          <a
+            href={`/api/channels/${id}/export`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </a>
+          <ShareReportButton
+            channelId={id}
+            hasActiveShareLink={Boolean(activeShareRow)}
+          />
+          <SyncChannelButton channelId={id} />
+        </div>
       </div>
 
       {/* Overview Header */}

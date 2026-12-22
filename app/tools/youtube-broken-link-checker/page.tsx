@@ -6,7 +6,7 @@ import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
 export const metadata: Metadata = {
   title: "Free YouTube Broken Link Checker (Zero-OAuth)",
   description:
-    "Audit your last 50 YouTube video descriptions for 404s, Soft-404s, stripped affiliate query parameters, and expired Discord, Drive, or Notion links.",
+    "Audit 50 representative YouTube video descriptions (15 newest + 35 top-view & older from up to ~250 recent uploads) for 404s, Soft-404s, stripped affiliate params, and expired resource links.",
   alternates: {
     canonical: "/tools/youtube-broken-link-checker",
   },
@@ -51,8 +51,9 @@ export default function YouTubeBrokenLinkCheckerPage() {
               <code className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-sm dark:bg-zinc-800">
                 @handle
               </code>{" "}
-              to scan your last ~50 public video descriptions. No login, no
-              browser extension, and no YouTube OAuth required.
+              to scan a 50-video mix (15 newest + 35 top-view &amp; older
+              videos from up to ~250 recent uploads). No login, no browser
+              extension, and no YouTube OAuth required.
             </p>
 
             <div className="mt-7">

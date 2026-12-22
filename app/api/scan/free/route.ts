@@ -152,11 +152,13 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // 2. Sync YouTube channel + last ~50 videos (no search.list)
+  // 2. Sync YouTube channel + representative 50-video mix (no search.list)
   let syncResult;
   try {
     syncResult = await syncYouTubeChannel(parsed.data.channelInput, {
       maxVideos: 50,
+      samplingMode: "representative",
+      fetchWindow: 250,
     });
   } catch (err) {
     if (err instanceof YouTubeSyncError) {

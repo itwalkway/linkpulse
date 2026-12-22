@@ -5,6 +5,7 @@ const PUBLIC_ROUTES = [
   "/tools/youtube-broken-link-checker",
   "/vs/geniuslink",
   "/vs/tubebuddy",
+  "/vs/brokentube",
 ] as const;
 
 export default function sitemap(): MetadataRoute.Sitemap {

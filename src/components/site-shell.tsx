@@ -34,6 +34,12 @@ export function SiteHeader() {
           >
             vs TubeBuddy
           </Link>
+          <Link
+            href="/vs/brokentube"
+            className="hover:text-zinc-950 dark:hover:text-zinc-50"
+          >
+            vs BrokenTube
+          </Link>
         </nav>
       </div>
     </header>
@@ -70,6 +76,12 @@ export function SiteFooter() {
             className="hover:text-zinc-950 dark:hover:text-zinc-50"
           >
             LinkPulse vs TubeBuddy
+          </Link>
+          <Link
+            href="/vs/brokentube"
+            className="hover:text-zinc-950 dark:hover:text-zinc-50"
+          >
+            LinkPulse vs BrokenTube
           </Link>
           <Link
             href="/privacy"

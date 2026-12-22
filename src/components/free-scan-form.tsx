@@ -22,7 +22,7 @@ interface FreeScanFormProps {
 
 export function FreeScanForm({
   placeholder = "https://youtube.com/@mkbhd or @handle",
-  buttonLabel = "Scan Last 50 Videos Free",
+  buttonLabel = "Scan 50-Video Mix Free",
 }: FreeScanFormProps) {
   const [channelInput, setChannelInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);

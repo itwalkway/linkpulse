@@ -4,6 +4,10 @@ export function generateAccessToken(): string {
   return randomBytes(32).toString("base64url");
 }
 
+export function generateShareToken(): string {
+  return randomBytes(24).toString("base64url");
+}
+
 export function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }

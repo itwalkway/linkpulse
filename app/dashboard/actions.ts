@@ -14,6 +14,7 @@ import {
   YouTubeSyncError,
 } from "@/src/lib/scanner/youtube";
 import { isAdminBypassUser } from "@/src/lib/auth/admin";
+import { generateShareToken, sha256Hex } from "@/src/lib/security/tokens";
 import { createSupabaseServerClient } from "@/src/lib/supabase/server";
 
 const SYNC_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
@@ -491,4 +492,115 @@ export async function deleteChannelAction(channelId: string) {
   revalidatePath("/dashboard");
   revalidatePath("/dashboard/settings");
   redirect("/dashboard");
+}
+
+export async function createOrRotateShareLinkAction(channelId: string): Promise<{
+  ok: boolean;
+  shareUrl?: string;
+  error?: string;
+}> {
+  const parsedId = z.string().uuid().safeParse(channelId);
+  if (!parsedId.success) {
+    return { ok: false, error: "Invalid channel ID." };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Unauthorized" };
+
+  const { data: channel, error: chErr } = await supabase
+    .from("channels")
+    .select("id")
+    .eq("id", parsedId.data)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+
+  if (chErr || !channel) {
+    return { ok: false, error: "Channel not found." };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error: revokeErr } = await supabase
+    .from("channel_share_links")
+    .update({ revoked_at: nowIso })
+    .eq("channel_id", parsedId.data)
+    .is("revoked_at", null);
+
+  if (revokeErr) {
+    console.error("[dashboard/actions] revoke previous share link failed:", {
+      code: revokeErr.code,
+      message: revokeErr.message,
+    });
+    if (revokeErr.code === "42P01" || revokeErr.code === "PGRST205") {
+      return {
+        ok: false,
+        error:
+          "Share links table not found. Run supabase/migrations/0005_channel_share_links.sql in Supabase SQL Editor.",
+      };
+    }
+    return { ok: false, error: "Failed to rotate existing share link." };
+  }
+
+  const rawToken = generateShareToken();
+  const tokenHash = sha256Hex(rawToken);
+
+  const { error: insertErr } = await supabase
+    .from("channel_share_links")
+    .insert({
+      channel_id: parsedId.data,
+      token_hash: tokenHash,
+      created_by: user.id,
+    });
+
+  if (insertErr) {
+    console.error("[dashboard/actions] insert share link failed:", {
+      code: insertErr.code,
+      message: insertErr.message,
+    });
+    if (insertErr.code === "42P01" || insertErr.code === "PGRST205") {
+      return {
+        ok: false,
+        error:
+          "Share links table not found. Run supabase/migrations/0005_channel_share_links.sql in Supabase SQL Editor.",
+      };
+    }
+    return { ok: false, error: "Failed to create share link." };
+  }
+
+  revalidatePath(`/dashboard/channels/${parsedId.data}`);
+  return { ok: true, shareUrl: `/share/${rawToken}` };
+}
+
+export async function revokeShareLinkAction(
+  channelId: string
+): Promise<DashboardActionResult> {
+  const parsedId = z.string().uuid().safeParse(channelId);
+  if (!parsedId.success) {
+    return { ok: false, error: "Invalid channel ID." };
+  }
+
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Unauthorized" };
+
+  const { error } = await supabase
+    .from("channel_share_links")
+    .update({ revoked_at: new Date().toISOString() })
+    .eq("channel_id", parsedId.data)
+    .is("revoked_at", null);
+
+  if (error) {
+    console.error("[dashboard/actions] revokeShareLink failed:", {
+      code: error.code,
+      message: error.message,
+    });
+    return { ok: false, error: "Failed to revoke share link." };
+  }
+
+  revalidatePath(`/dashboard/channels/${parsedId.data}`);
+  return { ok: true };
 }

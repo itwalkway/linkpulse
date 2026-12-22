@@ -103,8 +103,9 @@ export default function HomePage() {
               videos—without changing a single link or giving OAuth access.
             </h1>
             <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-zinc-600 sm:text-lg dark:text-zinc-400">
-              Scan your last 50 public videos in seconds. Catch broken sponsor
-              URLs, stripped{" "}
+              Scan a 50-video mix (15 newest + 35 top-view &amp; older videos from
+              up to ~250 recent uploads) in seconds. Catch broken sponsor URLs,
+              stripped{" "}
               <code className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-sm dark:bg-zinc-800">
                 ?ref
               </code>{" "}
@@ -177,20 +178,21 @@ export default function HomePage() {
                   </div>
                   <div className="mt-2 text-3xl font-bold">$0</div>
                   <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-                    Instant public audit of your last ~50 videos.
+                    Instant public audit of a 50-video mix (15 newest + 35
+                    top-view &amp; older from up to ~250 recent uploads).
                   </p>
                   <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
                     <li className="flex items-center gap-2">
                       <Check className="h-4 w-4 text-emerald-600" />
-                      No login or OAuth
+                      1 public scan · no login or OAuth
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="h-4 w-4 text-emerald-600" />
-                      Vendor-grouped fix queue
+                      50-video mix (15 newest + 35 top-view/older)
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="h-4 w-4 text-emerald-600" />
-                      YouTube Studio edit links
+                      Vendor-grouped queue &amp; Studio edit links
                     </li>
                   </ul>
                 </div>
@@ -216,21 +218,28 @@ export default function HomePage() {
                     </span>
                   </div>
                   <div className="mt-2 text-3xl font-bold">~$19/mo</div>
+                  <p className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                    or ~$15/mo billed yearly (planned post-beta)
+                  </p>
                   <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
                     Weekly automated monitoring for growing channels.
                   </p>
                   <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
                     <li className="flex items-center gap-2">
                       <Check className="h-4 w-4 text-emerald-600" />
-                      2-stage retry &amp; deduped alerts
+                      Up to 3 channels · 500 monitored videos/mo
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      Weekly auto-checks &amp; 2-stage retry alerts
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-600" />
+                      CSV export, Find/Replace &amp; shareable links
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="h-4 w-4 text-emerald-600" />
                       Weekly All-Clear digest
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="h-4 w-4 text-emerald-600" />
-                      View velocity prioritization
                     </li>
                   </ul>
                 </div>
@@ -255,21 +264,24 @@ export default function HomePage() {
                     Pro (Beta)
                   </div>
                   <div className="mt-2 text-3xl font-bold">~$39/mo</div>
+                  <p className="mt-1 text-xs font-medium text-zinc-500">
+                    or ~$31/mo billed yearly (planned post-beta)
+                  </p>
                   <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
                     Deep back-catalog coverage for established creators.
                   </p>
                   <ul className="mt-5 space-y-2 text-sm text-zinc-700 dark:text-zinc-300">
                     <li className="flex items-center gap-2">
                       <Check className="h-4 w-4 text-emerald-600" />
-                      Higher video &amp; channel caps
+                      Up to 10 channels · 2,000 monitored videos/mo
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="h-4 w-4 text-emerald-600" />
-                      Priority re-check cadence
+                      48h/daily check target &amp; deeper catalog
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="h-4 w-4 text-emerald-600" />
-                      Full redirect &amp; param history
+                      Redirect &amp; affiliate param history
                     </li>
                   </ul>
                 </div>
@@ -331,6 +343,12 @@ export default function HomePage() {
                 className="text-zinc-600 hover:underline dark:text-zinc-400"
               >
                 Compare vs TubeBuddy
+              </Link>
+              <Link
+                href="/vs/brokentube"
+                className="text-zinc-600 hover:underline dark:text-zinc-400"
+              >
+                Compare vs BrokenTube
               </Link>
             </div>
           </div>

@@ -3,9 +3,11 @@
 import { useState, useTransition } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   EyeOff,
   Link2,
@@ -13,6 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { sortFixQueueItems } from "@/src/lib/dashboard/queue-sort";
+import { computeRevenueRiskEstimate } from "@/src/lib/dashboard/revenue-estimate";
 import type { DeduplicatedVideoEntry } from "@/src/lib/scanner/dedup";
 import {
   ignoreLinkAction,
@@ -99,20 +102,51 @@ export function PriorityFixQueue({
   archivedLinks?: ArchivedLinkItem[];
 }) {
   const [ctrPercent, setCtrPercent] = useState(1.5);
+  const [epcDollars, setEpcDollars] = useState(0.2);
   const [sortBy, setSortBy] = useState<"views" | "velocity">("views");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [replacementUrls, setReplacementUrls] = useState<
+    Record<string, string>
+  >({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const totalAffectedVelocity = items.reduce(
-    (sum, item) => sum + item.combinedVelocity30d,
-    0
-  );
-  const estimatedLostClicks = Math.round(
-    (totalAffectedVelocity * ctrPercent) / 100
+  const riskEstimate = computeRevenueRiskEstimate(
+    items,
+    ctrPercent,
+    epcDollars
   );
 
   const sortedItems = sortFixQueueItems(items, sortBy);
+
+  async function handleCopyFindReplace(item: FixQueueItem) {
+    setClipboardError(null);
+    const replacement = replacementUrls[item.id]?.trim();
+    const lines: string[] = [
+      `Find URL: ${item.normalizedUrl}`,
+      replacement ? `Replace with: ${replacement}` : "Replace with: [NEW_URL]",
+      "",
+      `Affected videos (${item.uniqueVideoCount}):`,
+      ...item.uniqueVideos.map((v) => {
+        const lineNums = v.mentions.map((m) => `Line ${m.lineNumber}`).join(", ");
+        return `- ${v.videoTitle} (${lineNums}) -> https://www.youtube.com/watch?v=${v.youtubeVideoId}`;
+      }),
+    ];
+
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopiedId(item.id);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === item.id ? null : prev));
+      }, 2000);
+    } catch {
+      setClipboardError(
+        "Clipboard access was blocked by your browser. Copy the URL manually."
+      );
+    }
+  }
 
   function runAction(fn: () => Promise<DashboardActionResult>) {
     setActionError(null);
@@ -130,27 +164,33 @@ export function PriorityFixQueue({
 
   return (
     <div className="space-y-6">
-      {/* View Velocity & Estimated Lost Clicks Widget */}
+      {/* View Velocity & Estimated Revenue at Risk Widget */}
       <div className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
+        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
+          <div className="max-w-md">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                View Velocity &amp; Estimated Lost Clicks
+                View Velocity &amp; Est. Revenue at Risk
               </h2>
               <span className="rounded bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                 Estimate
               </span>
             </div>
             <p className="mt-1 text-xs text-zinc-500">
-              {totalAffectedVelocity > 0
-                ? `Based on delta views across affected videos (${totalAffectedVelocity.toLocaleString()} recent views) and your editable CTR assumption.`
-                : "View velocity populates after your next sync compares view deltas."}
+              {riskEstimate.affectedIssueCount === 0
+                ? "No confirmed/suspect broken, Soft-404, param-dropped, or rotted links in the active queue."
+                : riskEstimate.isColdStart
+                  ? `Velocity building (check back after next sync) · ~${riskEstimate.affectedTotalViews.toLocaleString()} total catalog views on ${riskEstimate.affectedIssueCount} high-risk ${riskEstimate.affectedIssueCount === 1 ? "link" : "links"}.`
+                  : `Based on ${riskEstimate.affectedDeltaViews.toLocaleString()} recent delta views across ${riskEstimate.affectedIssueCount} broken/param-dropped/rotted links (excludes Needs Manual Check).`}
+            </p>
+            <p className="mt-1 text-[11px] text-zinc-400">
+              Illustrative estimate from your editable assumptions — not actual
+              revenue data.
             </p>
           </div>
 
-          <div className="flex items-center gap-6">
-            <div className="w-44 space-y-1">
+          <div className="flex flex-wrap items-center gap-5">
+            <div className="w-40 space-y-1">
               <div className="flex justify-between text-xs">
                 <span className="text-zinc-500">CTR Estimate</span>
                 <span className="font-mono font-medium">
@@ -169,10 +209,51 @@ export function PriorityFixQueue({
               />
             </div>
 
-            <div className="text-right">
-              <div className="text-xs text-zinc-500">Est. Monthly Clicks at Risk</div>
-              <div className="text-xl font-bold text-amber-600">
-                ~{estimatedLostClicks.toLocaleString()}
+            <div className="w-44 space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-zinc-500">Est. Earnings / Click</span>
+                <span className="font-mono font-medium">
+                  ${epcDollars.toFixed(2)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={2.0}
+                step={0.05}
+                value={epcDollars}
+                onChange={(e) => setEpcDollars(Number(e.target.value))}
+                aria-label="Editable estimated earnings per click in dollars"
+                className="w-full accent-emerald-600"
+              />
+            </div>
+
+            <div className="flex items-center gap-5">
+              <div className="text-right">
+                <div className="text-xs text-zinc-500">
+                  Est. Monthly Clicks at Risk
+                </div>
+                <div className="text-xl font-bold text-amber-600">
+                  {riskEstimate.isColdStart
+                    ? "—"
+                    : `~${riskEstimate.estimatedMonthlyClicks.toLocaleString()}`}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-xs text-zinc-500">
+                  Est. Monthly Revenue at Risk
+                </div>
+                <div className="text-xl font-bold text-red-600">
+                  {riskEstimate.isColdStart
+                    ? "—"
+                    : `~$${riskEstimate.estimatedMonthlyRevenue.toLocaleString(
+                        undefined,
+                        {
+                          minimumFractionDigits: 0,
+                          maximumFractionDigits: 2,
+                        }
+                      )}`}
+                </div>
               </div>
             </div>
           </div>
@@ -212,12 +293,12 @@ export function PriorityFixQueue({
         </div>
       </div>
 
-      {actionError ? (
+      {actionError || clipboardError ? (
         <div
           role="alert"
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
         >
-          {actionError}
+          {actionError || clipboardError}
         </div>
       ) : null}
 
@@ -328,6 +409,39 @@ export function PriorityFixQueue({
 
                 {isExpanded ? (
                   <div className="divide-y divide-zinc-100 border-t border-zinc-100 bg-zinc-50/70 dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950/50">
+                    <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                      <input
+                        type="url"
+                        value={replacementUrls[item.id] ?? ""}
+                        onChange={(e) =>
+                          setReplacementUrls((prev) => ({
+                            ...prev,
+                            [item.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="New URL (optional)"
+                        aria-label={`Replacement URL for ${item.normalizedUrl}`}
+                        className="h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 sm:max-w-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyFindReplace(item)}
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-md border border-zinc-300 bg-white px-3 text-xs font-medium text-zinc-800 hover:bg-zinc-50 sm:self-center dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                      >
+                        {copiedId === item.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            Copied!
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy Find/Replace
+                          </>
+                        )}
+                      </button>
+                    </div>
+
                     {item.uniqueVideos.map((video) => (
                       <div
                         key={video.youtubeVideoId}

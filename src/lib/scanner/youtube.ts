@@ -275,13 +275,117 @@ async function fetchYouTubeJson<T>(
   return parsed.data;
 }
 
+export interface RepresentativeSamplingOptions {
+  totalLimit?: number;
+  newestCount?: number;
+  topViewedCount?: number;
+  oldestCount?: number;
+}
+
+function parsePublishedTimestamp(publishedAt: string | null): number {
+  if (!publishedAt) return 0;
+  const ms = Date.parse(publishedAt);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 /**
- * Sync channel metadata and up to `maxVideos` recent videos using
+ * Deduplicate videos by `youtubeVideoId` and select a representative mix
+ * (default: 15 newest + 20 top-viewed older + 15 oldest from the window = 50).
+ */
+export function selectRepresentativeVideos<
+  T extends {
+    youtubeVideoId: string;
+    publishedAt: string | null;
+    viewCount: number;
+  },
+>(videos: T[], options?: RepresentativeSamplingOptions): T[] {
+  const totalLimit = Math.max(1, options?.totalLimit ?? 50);
+  const newestCount = Math.max(0, options?.newestCount ?? 15);
+  const topViewedCount = Math.max(0, options?.topViewedCount ?? 20);
+  const oldestCount = Math.max(0, options?.oldestCount ?? 15);
+
+  const seenIds = new Set<string>();
+  const deduped: T[] = [];
+  for (const video of videos) {
+    if (!seenIds.has(video.youtubeVideoId)) {
+      seenIds.add(video.youtubeVideoId);
+      deduped.push(video);
+    }
+  }
+
+  if (deduped.length <= totalLimit) {
+    return deduped;
+  }
+
+  const pickedIds = new Set<string>();
+  const selected: T[] = [];
+
+  const pick = (candidate: T) => {
+    if (selected.length >= totalLimit || pickedIds.has(candidate.youtubeVideoId)) {
+      return false;
+    }
+    pickedIds.add(candidate.youtubeVideoId);
+    selected.push(candidate);
+    return true;
+  };
+
+  // 1. Up to `newestCount` newest uploads (publishedAt desc)
+  const byNewest = [...deduped].sort(
+    (a, b) =>
+      parsePublishedTimestamp(b.publishedAt) -
+      parsePublishedTimestamp(a.publishedAt)
+  );
+  for (const video of byNewest.slice(0, newestCount)) {
+    pick(video);
+  }
+
+  const remaining = deduped.filter((v) => !pickedIds.has(v.youtubeVideoId));
+
+  // 2. Up to `topViewedCount` highest-view videos from remaining window
+  const byViewsDesc = [...remaining].sort((a, b) => b.viewCount - a.viewCount);
+  let topPicked = 0;
+  for (const video of byViewsDesc) {
+    if (topPicked >= topViewedCount || selected.length >= totalLimit) break;
+    if (pick(video)) {
+      topPicked += 1;
+    }
+  }
+
+  // 3. Up to `oldestCount` oldest videos from remaining window
+  const byOldest = [...remaining].sort(
+    (a, b) =>
+      parsePublishedTimestamp(a.publishedAt) -
+      parsePublishedTimestamp(b.publishedAt)
+  );
+  let oldestPicked = 0;
+  for (const video of byOldest) {
+    if (oldestPicked >= oldestCount || selected.length >= totalLimit) break;
+    if (pick(video)) {
+      oldestPicked += 1;
+    }
+  }
+
+  // 4. Fill any leftover slots up to `totalLimit` by viewCount desc
+  for (const video of byViewsDesc) {
+    if (selected.length >= totalLimit) break;
+    pick(video);
+  }
+
+  return selected;
+}
+
+/**
+ * Sync channel metadata and up to `maxVideos` videos using
  * channels.list + playlistItems.list + videos.list (never search.list).
  */
 export async function syncYouTubeChannel(
   channelInput: string,
-  options?: { maxVideos?: number; apiKey?: string }
+  options?: {
+    maxVideos?: number;
+    fetchWindow?: number;
+    samplingMode?: "recent" | "representative";
+    apiKey?: string;
+  }
 ): Promise<SyncChannelResult> {
   const apiKey = options?.apiKey ?? process.env.YOUTUBE_API_KEY;
   if (!apiKey) {
@@ -292,6 +396,11 @@ export async function syncYouTubeChannel(
   }
 
   const maxVideos = Math.max(1, Math.min(options?.maxVideos ?? 50, 500));
+  const samplingMode = options?.samplingMode ?? "recent";
+  const playlistCap =
+    samplingMode === "representative"
+      ? Math.max(maxVideos, Math.min(options?.fetchWindow ?? 250, 500))
+      : maxVideos;
   const identifier = parseChannelInput(channelInput);
 
   const channelParams: Record<string, string> = {
@@ -340,8 +449,8 @@ export async function syncYouTubeChannel(
   const videoIds: string[] = [];
   let pageToken: string | undefined;
 
-  while (videoIds.length < maxVideos) {
-    const remaining = maxVideos - videoIds.length;
+  while (videoIds.length < playlistCap) {
+    const remaining = playlistCap - videoIds.length;
     const pageSize = Math.min(50, remaining);
 
     const playlistParams: Record<string, string> = {
@@ -365,7 +474,7 @@ export async function syncYouTubeChannel(
         entry.contentDetails?.videoId ?? entry.snippet?.resourceId?.videoId;
       if (vid && !videoIds.includes(vid)) {
         videoIds.push(vid);
-        if (videoIds.length >= maxVideos) break;
+        if (videoIds.length >= playlistCap) break;
       }
     }
 
@@ -402,5 +511,10 @@ export async function syncYouTubeChannel(
     }
   }
 
-  return { channel, videos };
+  const sampledVideos =
+    samplingMode === "representative"
+      ? selectRepresentativeVideos(videos, { totalLimit: maxVideos })
+      : videos.slice(0, maxVideos);
+
+  return { channel, videos: sampledVideos };
 }

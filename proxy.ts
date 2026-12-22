@@ -1,6 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const NOINDEX_PREFIXES = ["/dashboard", "/auth", "/settings", "/scan", "/api"];
+const NOINDEX_PREFIXES = [
+  "/dashboard",
+  "/auth",
+  "/settings",
+  "/scan",
+  "/share",
+  "/api",
+];
 
 function isNoindexHost(host: string): boolean {
   const normalized = host.split(":")[0]?.toLowerCase() ?? "";
