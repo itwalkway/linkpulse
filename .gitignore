@@ -20,6 +20,9 @@
 
 # production
 /build
+/deploy_cpanel/
+*.tar.gz
+descradar-cpanel.tar.gz
 
 # misc
 .DS_Store
