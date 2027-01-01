@@ -18,7 +18,7 @@ export default function YouTubeBrokenLinkCheckerPage() {
   ).replace(/\/+$/, "");
 
   const jsonLd = buildApplicationJsonLd("WebApplication", {
-    name: "LinkPulse YouTube Broken Link Checker",
+    name: "DescRadar YouTube Broken Link Checker",
     description:
       "Free zero-OAuth tool to scan YouTube video descriptions for broken affiliate links, stripped tracking params, and dead resource URLs.",
     url: `${baseUrl}/tools/youtube-broken-link-checker`,

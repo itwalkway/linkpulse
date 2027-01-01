@@ -4,9 +4,9 @@ import { buildApplicationJsonLd } from "@/lib/seo/jsonld";
 import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
 
 export const metadata: Metadata = {
-  title: "LinkPulse vs BrokenTube — Zero-OAuth Link & Affiliate Radar",
+  title: "DescRadar vs BrokenTube — Zero-OAuth Link & Affiliate Radar",
   description:
-    "An honest comparison between LinkPulse and BrokenTube for YouTube creators: zero-OAuth affiliate param leak detection vs OAuth + Chrome extension workflows.",
+    "An honest comparison between DescRadar and BrokenTube for YouTube creators: zero-OAuth affiliate param leak detection vs OAuth + Chrome extension workflows.",
   alternates: {
     canonical: "/vs/brokentube",
   },
@@ -18,7 +18,7 @@ export default function VsBrokenTubePage() {
   ).replace(/\/+$/, "");
 
   const jsonLd = buildApplicationJsonLd("SoftwareApplication", {
-    name: "LinkPulse",
+    name: "DescRadar",
     description:
       "Zero-OAuth YouTube affiliate & resource link monitoring compared with BrokenTube.",
     url: `${baseUrl}/vs/brokentube`,
@@ -38,10 +38,10 @@ export default function VsBrokenTubePage() {
           Comparison
         </p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
-          LinkPulse vs BrokenTube
+          DescRadar vs BrokenTube
         </h1>
         <p className="mt-3 text-base leading-relaxed text-zinc-600 dark:text-zinc-400">
-          Both LinkPulse and BrokenTube help YouTubers catch dead links in older
+          Both DescRadar and BrokenTube help YouTubers catch dead links in older
           videos, but they take different approaches to permissions, affiliate
           tracking, and bulk editing.
         </p>
@@ -52,7 +52,7 @@ export default function VsBrokenTubePage() {
               <tr>
                 <th className="px-4 py-3.5 font-semibold">Capability</th>
                 <th className="px-4 py-3.5 font-semibold text-emerald-700 dark:text-emerald-400">
-                  LinkPulse
+                  DescRadar
                 </th>
                 <th className="px-4 py-3.5 font-semibold">BrokenTube</th>
               </tr>
@@ -136,12 +136,12 @@ export default function VsBrokenTubePage() {
             </p>
           </div>
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-5 dark:border-emerald-900 dark:bg-emerald-950/20">
-            <h2 className="font-semibold">When LinkPulse wins</h2>
+            <h2 className="font-semibold">When DescRadar wins</h2>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
               If you want zero-OAuth security, no browser extension, and
               automated detection of silent SaaS affiliate parameter leaks,
               expired Discord/Drive/Notion links, and Soft-404s—with CSV export
-              and read-only share links for your editor—LinkPulse keeps things
+              and read-only share links for your editor—DescRadar keeps things
               simple and safe.
             </p>
           </div>

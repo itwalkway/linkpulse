@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
 export const alt =
-  "LinkPulse — Zero-OAuth YouTube Affiliate & Link Safety Radar";
+  "DescRadar — Zero-OAuth YouTube Affiliate & Link Safety Radar";
 export const size = {
   width: 1200,
   height: 630,
@@ -46,7 +46,7 @@ export default function OpenGraphImage() {
               color: "#09090b",
             }}
           >
-            LP
+            DR
           </div>
           <span
             style={{
@@ -55,7 +55,7 @@ export default function OpenGraphImage() {
               letterSpacing: "-0.02em",
             }}
           >
-            LinkPulse
+            DescRadar
           </span>
           <span
             style={{

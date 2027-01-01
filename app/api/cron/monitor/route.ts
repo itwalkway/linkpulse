@@ -221,8 +221,8 @@ async function handleCronMonitor(request: NextRequest) {
           .send({
             from: emailFrom,
             to: recipient,
-            subject: `LinkPulse Alert: ${issues.length} link issue(s) on ${(ch.title as string) || "your channel"}`,
-            text: `LinkPulse detected ${issues.length} link issue(s) during scheduled monitoring:\n\n${lines}\n\nOpen your LinkPulse dashboard to inspect affected videos and YouTube Studio edit links.`,
+            subject: `DescRadar Alert: ${issues.length} link issue(s) on ${(ch.title as string) || "your channel"}`,
+            text: `DescRadar detected ${issues.length} link issue(s) during scheduled monitoring:\n\n${lines}\n\nOpen your DescRadar dashboard to inspect affected videos and YouTube Studio edit links.`,
           })
           .catch(() => undefined);
 
@@ -257,7 +257,7 @@ async function handleCronMonitor(request: NextRequest) {
               .send({
                 from: emailFrom,
                 to: recipient,
-                subject: `LinkPulse Weekly All-Clear: ${(ch.title as string) || "Your channel"} (${weekKey})`,
+                subject: `DescRadar Weekly All-Clear: ${(ch.title as string) || "Your channel"} (${weekKey})`,
                 text: `All monitored links on ${(ch.title as string) || "your channel"} are healthy with zero confirmed broken or param-stripped links this week (${weekKey}).`,
               })
               .catch(() => undefined);

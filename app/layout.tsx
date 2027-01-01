@@ -17,22 +17,22 @@ const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 export const metadata: Metadata = {
   metadataBase: new URL(appUrl),
   title: {
-    default: "LinkPulse — Zero-OAuth YouTube Affiliate & Link Safety Radar",
-    template: "%s | LinkPulse",
+    default: "DescRadar — Zero-OAuth YouTube Affiliate & Link Safety Radar",
+    template: "%s | DescRadar",
   },
   description:
     "Find silent affiliate revenue leaks across your old YouTube videos without changing a single link or giving OAuth access.",
   openGraph: {
     type: "website",
-    siteName: "LinkPulse",
-    title: "LinkPulse — Zero-OAuth YouTube Affiliate & Link Safety Radar",
+    siteName: "DescRadar",
+    title: "DescRadar — Zero-OAuth YouTube Affiliate & Link Safety Radar",
     description:
       "Find silent affiliate revenue leaks across your old YouTube videos without changing a single link or giving OAuth access.",
     url: appUrl,
   },
   twitter: {
     card: "summary_large_image",
-    title: "LinkPulse — Zero-OAuth YouTube Affiliate & Link Safety Radar",
+    title: "DescRadar — Zero-OAuth YouTube Affiliate & Link Safety Radar",
     description:
       "Find silent affiliate revenue leaks across your old YouTube videos without changing a single link or giving OAuth access.",
   },

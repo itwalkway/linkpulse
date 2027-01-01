@@ -4,9 +4,9 @@ import { buildApplicationJsonLd } from "@/lib/seo/jsonld";
 import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
 
 export const metadata: Metadata = {
-  title: "LinkPulse vs TubeBuddy — Dedicated Link Safety vs Channel Suite",
+  title: "DescRadar vs TubeBuddy — Dedicated Link Safety vs Channel Suite",
   description:
-    "An honest comparison between LinkPulse and TubeBuddy: zero-OAuth affiliate & resource link monitoring vs all-in-one YouTube SEO and bulk editing.",
+    "An honest comparison between DescRadar and TubeBuddy: zero-OAuth affiliate & resource link monitoring vs all-in-one YouTube SEO and bulk editing.",
   alternates: {
     canonical: "/vs/tubebuddy",
   },
@@ -18,7 +18,7 @@ export default function VsTubeBuddyPage() {
   ).replace(/\/+$/, "");
 
   const jsonLd = buildApplicationJsonLd("SoftwareApplication", {
-    name: "LinkPulse",
+    name: "DescRadar",
     description:
       "Zero-OAuth YouTube affiliate & resource link monitoring compared with TubeBuddy.",
     url: `${baseUrl}/vs/tubebuddy`,
@@ -38,11 +38,11 @@ export default function VsTubeBuddyPage() {
           Comparison
         </p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
-          LinkPulse vs TubeBuddy
+          DescRadar vs TubeBuddy
         </h1>
         <p className="mt-3 text-base leading-relaxed text-zinc-600 dark:text-zinc-400">
           TubeBuddy is a broad YouTube growth and channel-management suite.
-          LinkPulse is a focused, zero-OAuth radar for affiliate and resource
+          DescRadar is a focused, zero-OAuth radar for affiliate and resource
           link health.
         </p>
 
@@ -52,7 +52,7 @@ export default function VsTubeBuddyPage() {
               <tr>
                 <th className="px-4 py-3.5 font-semibold">Capability</th>
                 <th className="px-4 py-3.5 font-semibold text-emerald-700 dark:text-emerald-400">
-                  LinkPulse
+                  DescRadar
                 </th>
                 <th className="px-4 py-3.5 font-semibold">TubeBuddy</th>
               </tr>
@@ -126,11 +126,11 @@ export default function VsTubeBuddyPage() {
             </p>
           </div>
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-5 dark:border-emerald-900 dark:bg-emerald-950/20">
-            <h2 className="font-semibold">When LinkPulse wins</h2>
+            <h2 className="font-semibold">When DescRadar wins</h2>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
               If you want continuous, zero-OAuth monitoring that catches silent
               affiliate parameter drops, expired Discord/Drive/Notion links, and
-              Soft-404s without granting write access to your channel, LinkPulse
+              Soft-404s without granting write access to your channel, DescRadar
               is purpose-built for it.
             </p>
           </div>

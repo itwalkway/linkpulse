@@ -29,7 +29,7 @@ export default function DashboardLayout({
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-emerald-600 text-white">
                 <Activity className="h-4 w-4" />
               </span>
-              <span>LinkPulse</span>
+              <span>DescRadar</span>
             </Link>
 
             <nav className="flex items-center gap-4 text-sm text-zinc-600 dark:text-zinc-400">

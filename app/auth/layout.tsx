@@ -24,7 +24,7 @@ export default function AuthLayout({
         <span className="flex h-7 w-7 items-center justify-center rounded-md bg-emerald-600 text-white">
           <Activity className="h-4 w-4" />
         </span>
-        <span>LinkPulse</span>
+        <span>DescRadar</span>
       </Link>
       <div className="w-full max-w-md rounded-xl border border-zinc-200 bg-white p-6 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
         {children}

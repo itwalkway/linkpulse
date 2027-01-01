@@ -61,7 +61,7 @@ function LoginForm() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-bold tracking-tight">Sign in to LinkPulse</h1>
+        <h1 className="text-xl font-bold tracking-tight">Sign in to DescRadar</h1>
         <p className="mt-1 text-sm text-zinc-500">
           {claimId
             ? "Sign in to save your scan and enable weekly monitoring."

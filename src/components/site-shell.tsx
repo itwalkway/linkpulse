@@ -12,7 +12,7 @@ export function SiteHeader() {
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-emerald-600 text-white">
             <Activity className="h-4 w-4" />
           </span>
-          <span>LinkPulse</span>
+          <span>DescRadar</span>
         </Link>
 
         <nav className="flex items-center gap-5 text-sm text-zinc-600 dark:text-zinc-400">
@@ -54,7 +54,7 @@ export function SiteFooter() {
       <div className="mx-auto flex max-w-5xl flex-col gap-4 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div>
           <span className="font-medium text-zinc-900 dark:text-zinc-100">
-            LinkPulse
+            DescRadar
           </span>{" "}
           — Zero-OAuth YouTube Affiliate &amp; Resource Link Radar.
         </div>
@@ -69,19 +69,19 @@ export function SiteFooter() {
             href="/vs/geniuslink"
             className="hover:text-zinc-950 dark:hover:text-zinc-50"
           >
-            LinkPulse vs Geniuslink
+            DescRadar vs Geniuslink
           </Link>
           <Link
             href="/vs/tubebuddy"
             className="hover:text-zinc-950 dark:hover:text-zinc-50"
           >
-            LinkPulse vs TubeBuddy
+            DescRadar vs TubeBuddy
           </Link>
           <Link
             href="/vs/brokentube"
             className="hover:text-zinc-950 dark:hover:text-zinc-50"
           >
-            LinkPulse vs BrokenTube
+            DescRadar vs BrokenTube
           </Link>
           <Link
             href="/privacy"

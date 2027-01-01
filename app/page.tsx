@@ -12,7 +12,7 @@ import { FreeScanForm } from "@/src/components/free-scan-form";
 import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
 
 export const metadata: Metadata = {
-  title: "LinkPulse — Zero-OAuth YouTube Affiliate & Link Safety Radar",
+  title: "DescRadar — Zero-OAuth YouTube Affiliate & Link Safety Radar",
   description:
     "Find silent affiliate revenue leaks across your old YouTube videos—without changing a single link or giving OAuth access.",
   alternates: {
@@ -25,7 +25,7 @@ const WHY_DIFFERENT = [
     icon: ShieldCheck,
     title: "No YouTube OAuth Required",
     description:
-      "LinkPulse reads only public channel and video descriptions via YouTube Data API v3. We never ask for write access to your channel.",
+      "DescRadar reads only public channel and video descriptions via YouTube Data API v3. We never ask for write access to your channel.",
   },
   {
     icon: Layers,
@@ -43,14 +43,14 @@ const WHY_DIFFERENT = [
     icon: LockOpen,
     title: "Zero Link-Shortener Lock-in",
     description:
-      "Keep your direct vendor and affiliate URLs. LinkPulse monitors your existing descriptions without wrapping or proxying a single link.",
+      "Keep your direct vendor and affiliate URLs. DescRadar monitors your existing descriptions without wrapping or proxying a single link.",
   },
 ] as const;
 
 const FAQS = [
   {
     q: "Do I need to connect my Google account or grant YouTube OAuth?",
-    a: "No. LinkPulse only inspects publicly visible video descriptions. When you want to fix a broken link, we give you the exact line number and a direct link to YouTube Studio.",
+    a: "No. DescRadar only inspects publicly visible video descriptions. When you want to fix a broken link, we give you the exact line number and a direct link to YouTube Studio.",
   },
   {
     q: "How do you avoid false alarms from temporary downtime or Cloudflare?",
@@ -58,11 +58,11 @@ const FAQS = [
   },
   {
     q: "What does affiliate parameter stripping detection check?",
-    a: "LinkPulse follows redirects hop-by-hop and compares your initial query parameters (?ref, ?via, ?aff, ?fp_ref, ?tag, ?utm_source) against the final destination URL, flagging cases where a redirect drops tracking parameters.",
+    a: "DescRadar follows redirects hop-by-hop and compares your initial query parameters (?ref, ?via, ?aff, ?fp_ref, ?tag, ?utm_source) against the final destination URL, flagging cases where a redirect drops tracking parameters.",
   },
   {
     q: "Why not just use a link shortener?",
-    a: "Link shorteners require replacing every URL across your catalog and create permanent redirect dependency. LinkPulse monitors the links you already have.",
+    a: "Link shorteners require replacing every URL across your catalog and create permanent redirect dependency. DescRadar monitors the links you already have.",
   },
 ] as const;
 
@@ -72,7 +72,7 @@ export default function HomePage() {
   ).replace(/\/+$/, "");
 
   const jsonLd = buildApplicationJsonLd("SoftwareApplication", {
-    name: "LinkPulse",
+    name: "DescRadar",
     description:
       "Zero-OAuth YouTube affiliate and resource link safety radar for Tech and SaaS creators.",
     url: baseUrl,

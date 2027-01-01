@@ -1,4 +1,4 @@
-# LinkPulse Launch Checklist
+# DescRadar Launch Checklist
 
 ## 1. Now (Vercel Preview Validation — `.vercel.app`)
 
@@ -30,6 +30,6 @@ Only execute these steps once the product is validated and ready for public inde
 - [ ] **Custom Domain Setup:** Attach the production custom domain in Vercel and update `NEXT_PUBLIC_APP_URL` to `https://yourdomain.com`.
 - [ ] **Enable Search Indexing:** Set `NEXT_PUBLIC_ALLOW_INDEXING=true` in Vercel Production env (keeping `false` on Preview deployments). Verify `/robots.txt`, `/sitemap.xml`, and `X-Robots-Tag` on `/dashboard/*`, `/auth/*`, `/settings/*`, and `/scan/*`.
 - [ ] **Search Console & Bing Webmaster Tools:** Verify domain ownership and submit `https://yourdomain.com/sitemap.xml` to Google Search Console and Bing Webmaster Tools.
-- [ ] **Live Resend Domain DNS Verification:** Add a verified sending domain in Resend (SPF, DKIM, DMARC DNS records) and configure `RESEND_API_KEY` + `EMAIL_FROM` (e.g., `LinkPulse <alerts@yourdomain.com>`).
+- [ ] **Live Resend Domain DNS Verification:** Add a verified sending domain in Resend (SPF, DKIM, DMARC DNS records) and configure `RESEND_API_KEY` + `EMAIL_FROM` (e.g., `DescRadar <alerts@yourdomain.com>`).
 - [ ] **Payment Gateway Integration:** Integrate live billing (e.g., Paddle) with webhook verification, plan enforcement (`free` / `creator` / `pro`), and customer portal.
 - [ ] **Scheduled Cron Upgrade:** Configure Vercel Cron on a Pro plan (or external scheduler) for regular 6–12h 2-stage retry processing and weekly All-Clear digests.

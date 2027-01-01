@@ -4,7 +4,7 @@ import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
 export const metadata: Metadata = {
   title: "Privacy Policy",
   description:
-    "How LinkPulse handles public YouTube metadata, Supabase authentication, rate-limiting hashes, and optional email alerts.",
+    "How DescRadar handles public YouTube metadata, Supabase authentication, rate-limiting hashes, and optional email alerts.",
   alternates: {
     canonical: "/privacy",
   },
@@ -29,7 +29,7 @@ export default function PrivacyPage() {
               1. Zero-OAuth Public YouTube Data Only
             </h2>
             <p>
-              LinkPulse does not request YouTube OAuth access or private Google
+              DescRadar does not request YouTube OAuth access or private Google
               account permissions. When you scan a channel, we fetch only
               publicly available channel metadata, video titles, public view
               counts, and public video descriptions using YouTube Data API v3.
@@ -53,7 +53,7 @@ export default function PrivacyPage() {
               3. Free Scan Rate Limiting
             </h2>
             <p>
-              To prevent abuse of the zero-login Free Checker, LinkPulse hashes
+              To prevent abuse of the zero-login Free Checker, DescRadar hashes
               the client IP address with a server-side salt (SHA-256) and stores
               a daily counter per hashed IP and date. Raw IP addresses are not
               stored in our rate-limit table.

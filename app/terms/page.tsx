@@ -4,7 +4,7 @@ import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
 export const metadata: Metadata = {
   title: "Terms of Service",
   description:
-    "Terms of Service for LinkPulse, the zero-OAuth YouTube affiliate and resource link monitoring tool.",
+    "Terms of Service for DescRadar, the zero-OAuth YouTube affiliate and resource link monitoring tool.",
   alternates: {
     canonical: "/terms",
   },
@@ -29,7 +29,7 @@ export default function TermsPage() {
               1. Beta / Early Access Service
             </h2>
             <p>
-              LinkPulse is currently offered in Beta / Early Access. Features,
+              DescRadar is currently offered in Beta / Early Access. Features,
               scan quotas, and monitoring cadences may evolve as we improve
               reliability and coverage.
             </p>
@@ -42,7 +42,7 @@ export default function TermsPage() {
             <p>
               You agree not to abuse, automate, or attempt to bypass scan rate
               limits, probe internal or private network addresses, or use
-              LinkPulse to harass or scrape third-party services outside normal
+              DescRadar to harass or scrape third-party services outside normal
               public link health verification.
             </p>
           </section>
@@ -56,7 +56,7 @@ export default function TermsPage() {
               estimated click metrics are provided on a best-effort basis &ldquo;as
               is&rdquo;. Third-party websites may return HTTP 403/429/503
               responses, WAF challenges, or session-cookie affiliate tracking
-              that automated checks cannot fully verify. LinkPulse makes no
+              that automated checks cannot fully verify. DescRadar makes no
               guarantee against third-party downtime, affiliate program changes,
               or revenue loss.
             </p>
@@ -68,7 +68,7 @@ export default function TermsPage() {
             </h2>
             <p>
               We may suspend or terminate accounts that violate these terms or
-              abuse infrastructure limits. You may stop using LinkPulse and
+              abuse infrastructure limits. You may stop using DescRadar and
               delete your saved channels at any time.
             </p>
           </section>

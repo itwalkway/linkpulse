@@ -4,9 +4,9 @@ import { buildApplicationJsonLd } from "@/lib/seo/jsonld";
 import { SiteFooter, SiteHeader } from "@/src/components/site-shell";
 
 export const metadata: Metadata = {
-  title: "LinkPulse vs Geniuslink — Link Monitoring Without Link Migration",
+  title: "DescRadar vs Geniuslink — Link Monitoring Without Link Migration",
   description:
-    "An honest comparison between LinkPulse and Geniuslink for YouTube creators: when link wrapping shines vs zero-migration description monitoring.",
+    "An honest comparison between DescRadar and Geniuslink for YouTube creators: when link wrapping shines vs zero-migration description monitoring.",
   alternates: {
     canonical: "/vs/geniuslink",
   },
@@ -18,7 +18,7 @@ export default function VsGeniuslinkPage() {
   ).replace(/\/+$/, "");
 
   const jsonLd = buildApplicationJsonLd("SoftwareApplication", {
-    name: "LinkPulse",
+    name: "DescRadar",
     description:
       "Zero-OAuth YouTube affiliate & resource link monitoring compared with Geniuslink.",
     url: `${baseUrl}/vs/geniuslink`,
@@ -38,10 +38,10 @@ export default function VsGeniuslinkPage() {
           Comparison
         </p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
-          LinkPulse vs Geniuslink
+          DescRadar vs Geniuslink
         </h1>
         <p className="mt-3 text-base leading-relaxed text-zinc-600 dark:text-zinc-400">
-          Geniuslink and LinkPulse solve different parts of the creator link
+          Geniuslink and DescRadar solve different parts of the creator link
           problem. Here is an honest breakdown of where each tool fits.
         </p>
 
@@ -51,7 +51,7 @@ export default function VsGeniuslinkPage() {
               <tr>
                 <th className="px-4 py-3.5 font-semibold">Capability</th>
                 <th className="px-4 py-3.5 font-semibold text-emerald-700 dark:text-emerald-400">
-                  LinkPulse
+                  DescRadar
                 </th>
                 <th className="px-4 py-3.5 font-semibold">Geniuslink</th>
               </tr>
@@ -122,13 +122,13 @@ export default function VsGeniuslinkPage() {
             </p>
           </div>
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-5 dark:border-emerald-900 dark:bg-emerald-950/20">
-            <h2 className="font-semibold">When LinkPulse wins</h2>
+            <h2 className="font-semibold">When DescRadar wins</h2>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
               If you have 50–500+ older Tech/SaaS videos full of direct vendor
               URLs,{" "}
               <code>?via</code>/<code>?ref</code> links, and Discord/Notion
               resources—and you do not want to rewrite your catalog or take on
-              link-shortener lock-in—LinkPulse audits everything in seconds.
+              link-shortener lock-in—DescRadar audits everything in seconds.
             </p>
           </div>
         </div>
